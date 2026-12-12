@@ -199,7 +199,7 @@
 </section>
 
 <!-- Dynamic Price Script -->
-<script>
+<script nonce="{{ csp_nonce }}">
   const variantMap = {{ variant_price_map|safe }};
   const priceDisplay = document.getElementById('product-price');
 

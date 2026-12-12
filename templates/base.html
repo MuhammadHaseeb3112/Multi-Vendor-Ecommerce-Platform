@@ -44,9 +44,18 @@
 
   <!-- Icons and scroll-animation styles are not needed for the first paint:
        load them without blocking rendering. -->
-  <link rel="preload" href="{% static 'vendor/fontawesome/css/all.min.css' %}" as="style" onload="this.onload=null;this.rel='stylesheet'">
-  <link rel="preload" href="{% static 'vendor/bootstrap-icons/bootstrap-icons.min.css' %}" as="style" onload="this.onload=null;this.rel='stylesheet'">
-  <link rel="preload" href="{% static 'vendor/aos/aos.css' %}" as="style" onload="this.onload=null;this.rel='stylesheet'">
+  <link rel="stylesheet" href="{% static 'vendor/fontawesome/css/all.min.css' %}" media="print" data-async-css>
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap-icons/bootstrap-icons.min.css' %}" media="print" data-async-css>
+  <link rel="stylesheet" href="{% static 'vendor/aos/aos.css' %}" media="print" data-async-css>
+  <script nonce="{{ csp_nonce }}">
+    // media="print" stylesheets download without blocking the first paint;
+    // switch them on for the screen once loaded (no inline onload handler,
+    // so the Content-Security-Policy needs no 'unsafe-inline').
+    document.querySelectorAll('link[data-async-css]').forEach(function (link) {
+      function enable() { link.media = 'all'; }
+      if (link.sheet) enable(); else link.addEventListener('load', enable);
+    });
+  </script>
   <noscript>
     <link rel="stylesheet" href="{% static 'vendor/fontawesome/css/all.min.css' %}">
     <link rel="stylesheet" href="{% static 'vendor/bootstrap-icons/bootstrap-icons.min.css' %}">
@@ -290,7 +299,7 @@
     </button>
   </div>
 
-  <script>
+  <script nonce="{{ csp_nonce }}">
     // OpenWidget script
     window.__ow = window.__ow || {};
     window.__ow.organizationId = "ecfcca0e-31ae-499d-ae2e-a270e32869a0";

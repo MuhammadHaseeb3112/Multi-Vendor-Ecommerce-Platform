@@ -10,9 +10,9 @@
         </div>
       </div>
       <div class="text-end">
-        <button class="btn btn-sm btn-outline-secondary me-1" onclick="updateCartItem('{{ item.id }}', 'decrease')" aria-label="Decrease quantity">−</button>
-        <button class="btn btn-sm btn-outline-secondary" onclick="updateCartItem('{{ item.id }}', 'increase')" aria-label="Increase quantity">+</button>
-        <button class="btn btn-sm btn-outline-danger ms-2" onclick="updateCartItem('{{ item.id }}', 'remove')" aria-label="Remove item"><i class="fas fa-trash"></i></button>
+        <button class="btn btn-sm btn-outline-secondary me-1" data-cart-action="decrease" data-item-id="{{ item.id }}" aria-label="Decrease quantity">−</button>
+        <button class="btn btn-sm btn-outline-secondary" data-cart-action="increase" data-item-id="{{ item.id }}" aria-label="Increase quantity">+</button>
+        <button class="btn btn-sm btn-outline-danger ms-2" data-cart-action="remove" data-item-id="{{ item.id }}" aria-label="Remove item"><i class="fas fa-trash"></i></button>
       </div>
     </li>
     {% endfor %}

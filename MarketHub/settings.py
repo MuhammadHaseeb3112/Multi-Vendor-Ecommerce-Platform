@@ -43,13 +43,14 @@ if not DEBUG:
 # Content-Security-Policy (Django's built-in CSP middleware). Everything is
 # served from our own domain; the only third party is the OpenWidget chat
 # (script from cdn/api.openwidget.com, its window in an iframe).
-# 'unsafe-inline' is still needed for the inline <script>/<style> blocks and
-# onclick/onload attributes in the templates; the policy still blocks scripts,
-# frames, form posts and plugins from any other site, and framing of our pages.
+# Inline <script> blocks carry a per-request nonce ({{ csp_nonce }}); there
+# are no inline event handlers (static/js/site.js handles data-confirm,
+# data-autosubmit, ...), so scripts need no 'unsafe-inline'. Inline style
+# attributes are still allowed for styles.
 OPENWIDGET = "https://*.openwidget.com"
 SECURE_CSP = {
     "default-src": [CSP.SELF],
-    "script-src": [CSP.SELF, CSP.UNSAFE_INLINE, "https://cdn.openwidget.com", "https://api.openwidget.com"],
+    "script-src": [CSP.SELF, CSP.NONCE, "https://cdn.openwidget.com", "https://api.openwidget.com"],
     "style-src": [CSP.SELF, CSP.UNSAFE_INLINE],
     "img-src": [CSP.SELF, "data:", OPENWIDGET],
     "font-src": [CSP.SELF],
@@ -112,6 +113,7 @@ TEMPLATES = [
         'OPTIONS': {
             'context_processors': [
                 'django.template.context_processors.request',
+                'django.template.context_processors.csp',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'api.context_processors.cart_total_items',
@@ -139,12 +141,14 @@ CACHES = {
 
 # Brute-force protection for the login form (see api/ratelimit.py)
 LOGIN_MAX_FAILURES = 5
-LOGIN_MAX_FAILURES_PER_IP = 10
+LOGIN_MAX_FAILURES_PER_IP = 5
 LOGIN_LOCKOUT_SECONDS = 15 * 60
 # Sign-ups (customer + vendor) and password-reset emails, per hour.
 REGISTER_MAX_PER_IP_PER_HOUR = 10
 PASSWORD_RESET_MAX_PER_IP_PER_HOUR = 5
 PASSWORD_RESET_MAX_PER_EMAIL_PER_HOUR = 3
+# Guest receipt lookups (order number + email) per hour.
+RECEIPT_LOOKUPS_PER_IP_PER_HOUR = 20
 # Set True only when the app sits behind your own reverse proxy (Caddy/nginx).
 TRUSTED_PROXY = os.getenv("TRUSTED_PROXY", "False").lower() in ("1", "true", "yes")
 

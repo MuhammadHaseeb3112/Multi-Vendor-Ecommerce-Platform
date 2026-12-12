@@ -13,9 +13,7 @@
   <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-lg-4 g-4">
     {% for product in products %}
     <div class="col">
-      <div class="card h-100 border-0 shadow-sm rounded-4 position-relative product-card"
-        onmouseover="this.querySelector('.quick-view-btn').classList.remove('d-none')"
-        onmouseout="this.querySelector('.quick-view-btn').classList.add('d-none')">
+      <div class="card h-100 border-0 shadow-sm rounded-4 position-relative product-card" data-quickview-hover>
 
         {% if product.badge %}
         <span
@@ -93,7 +91,7 @@
 </div>
 
 <!-- Quick View Script -->
-<script>
+<script nonce="{{ csp_nonce }}">
   document.addEventListener('DOMContentLoaded', function () {
     const quickViewButtons = document.querySelectorAll('.quick-view-btn');
     const quickViewContent = document.getElementById('quickViewContent');

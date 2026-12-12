@@ -86,7 +86,7 @@
           <!-- Sort -->
           <div class="mb-3">
             <h6 class="fw-semibold">Sort by</h6>
-            <select name="sort" class="form-select" aria-label="Sort products" onchange="this.form.submit()">
+            <select name="sort" class="form-select" aria-label="Sort products" data-autosubmit>
               <option value="">Default</option>
               <option value="price_low" {% if request.GET.sort == 'price_low' %}selected{% endif %}>Price: Low to High</option>
               <option value="price_high" {% if request.GET.sort == 'price_high' %}selected{% endif %}>Price: High to Low</option>

@@ -168,7 +168,7 @@
 </div>
 
 <!-- JS for Quick View -->
-<script>
+<script nonce="{{ csp_nonce }}">
   document.addEventListener('DOMContentLoaded', () => {
     const quickViewButtons = document.querySelectorAll('.quick-view-btn');
     const quickViewContent = document.getElementById('quickViewContent');

@@ -117,7 +117,8 @@
   </style>
 </head>
 
-<body onload="window.print()">
+<body>
+<script nonce="{{ csp_nonce }}">window.addEventListener("load", function () { window.print(); });</script>
   <div class="receipt">
     <div class="center">
       <div class="header">MarketHub</div>

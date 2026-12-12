@@ -30,7 +30,7 @@
   </div>
 </section>
 
-<script>
+<script nonce="{{ csp_nonce }}">
   // Refresh the product list when category checkboxes change (no jQuery needed).
   function fetchFilteredProducts() {
     const params = new URLSearchParams();

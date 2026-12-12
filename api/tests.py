@@ -499,10 +499,34 @@ class ReceiptAccessTests(BaseTestCase):
     def get(self, order_id=None):
         return self.client.get(reverse("generate_receipt", args=[order_id or self.order.id]))
 
-    def test_guest_is_sent_to_login(self):
-        resp = self.get()
-        self.assertEqual(resp.status_code, 302)
-        self.assertIn(reverse("login"), resp["Location"])
+    def test_guest_gets_404(self):
+        self.assertEqual(self.get().status_code, 404)
+
+    def lookup(self, order_id, email=""):
+        return self.client.post(reverse("receipt_input"), {"order_id": order_id, "email": email})
+
+    def test_guest_lookup_needs_the_order_email(self):
+        ok = self.lookup(self.order.id, self.order.email.upper())
+        self.assertEqual(ok.status_code, 200)
+        self.assertContains(ok, "Test Product")
+        for order_id, email in ((self.order.id, "someone@else.com"), (self.order.id, ""),
+                                (999999, self.order.email), ("abc", self.order.email)):
+            with self.subTest(order_id=order_id, email=email):
+                resp = self.lookup(order_id, email)
+                self.assertEqual(resp.status_code, 404)
+                self.assertNotContains(resp, "Test Product", status_code=404)
+
+    def test_signed_in_owner_lookup_without_email(self):
+        self.client.force_login(self.customer)
+        self.assertEqual(self.lookup(self.order.id).status_code, 200)
+
+    @override_settings(RECEIPT_LOOKUPS_PER_IP_PER_HOUR=3)
+    def test_lookups_are_rate_limited(self):
+        from django.core.cache import cache
+        cache.clear()
+        for _ in range(3):
+            self.lookup(self.order.id, "wrong@example.com")
+        self.assertEqual(self.lookup(self.order.id, self.order.email).status_code, 429)
 
     def test_customer_sees_own_receipt(self):
         self.client.force_login(self.customer)
@@ -535,6 +559,14 @@ class ThrottleTests(BaseTestCase):
     def setUp(self):
         from django.core.cache import cache
         cache.clear()
+
+    def test_login_locks_within_ten_tries(self):
+        statuses = [self.client.post(reverse("login"), {"username": f"guess{i}", "password": "wrong"}).status_code
+                    for i in range(10)]
+        self.assertEqual(statuses[:5], [200] * 5)
+        self.assertEqual(statuses[5:], [429] * 5)
+        resp = self.client.post(reverse("login"), {"username": "guess0", "password": "wrong"})
+        self.assertEqual(resp["Retry-After"], "900")
 
     def test_login_locks_per_ip_across_usernames(self):
         for i in range(10):
@@ -578,6 +610,26 @@ class SecurityHeaderTests(BaseTestCase):
         for part in ("default-src 'self'", "object-src 'none'", "frame-ancestors 'none'",
                      "form-action 'self'", "https://cdn.openwidget.com"):
             self.assertIn(part, csp)
+
+    def test_scripts_need_a_nonce(self):
+        import re
+        resp = self.client.get(reverse("home"))
+        csp = resp["Content-Security-Policy"]
+        script_src = re.search(r"script-src ([^;]*)", csp).group(1)
+        self.assertNotIn("unsafe-inline", script_src)
+        nonce = re.search(r"'nonce-([^']+)'", script_src).group(1)
+        html = resp.content.decode()
+        inline = re.findall(r"<script(?![^>]*\bsrc=)([^>]*)>", html)
+        self.assertTrue(inline)
+        for attrs in inline:
+            self.assertIn(f'nonce="{nonce}"', attrs)
+        # No inline event handlers anywhere in the templates.
+        import pathlib
+        from django.conf import settings as dj
+        handler = re.compile(r'\son[a-z]+="')
+        for path in pathlib.Path(dj.BASE_DIR, "templates").rglob("*.html"):
+            with self.subTest(template=str(path)):
+                self.assertIsNone(handler.search(path.read_text(encoding="utf-8")))
 
     @override_settings(SECURE_HSTS_SECONDS=31536000, SECURE_HSTS_INCLUDE_SUBDOMAINS=True)
     def test_hsts_on_https(self):

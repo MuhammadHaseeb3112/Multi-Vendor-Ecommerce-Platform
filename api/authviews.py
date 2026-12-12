@@ -32,6 +32,12 @@ def _too_many_signups(request):
     return ratelimit.hit(request, "register", settings.REGISTER_MAX_PER_IP_PER_HOUR, 60 * 60)
 
 
+def _retry_after(response, seconds):
+    """Tell clients (and scanners) how long a 429 lasts."""
+    response['Retry-After'] = str(seconds)
+    return response
+
+
 SIGNUP_LIMIT_MESSAGE = "Too many sign-up attempts from your network. Please try again in an hour."
 
 
@@ -41,7 +47,7 @@ def register_customer(request):
 
     if request.method == 'POST' and _too_many_signups(request):
         messages.error(request, SIGNUP_LIMIT_MESSAGE)
-        return render(request, 'auth/register_customer.html', {'user_form': UserForm(request.POST)}, status=429)
+        return _retry_after(render(request, 'auth/register_customer.html', {'user_form': UserForm(request.POST)}, status=429), 3600)
 
     if request.method == 'POST':
         user_form = UserForm(request.POST)
@@ -75,10 +81,10 @@ def register_vendor(request):
 
     if request.method == 'POST' and _too_many_signups(request):
         messages.error(request, SIGNUP_LIMIT_MESSAGE)
-        return render(request, 'auth/register_vendor.html', {
+        return _retry_after(render(request, 'auth/register_vendor.html', {
             'user_form': UserForm(request.POST),
             'vendor_form': VendorForm(request.POST),
-        }, status=429)
+        }, status=429), 3600)
 
     if request.method == 'POST':
         user_form = UserForm(request.POST)
@@ -175,7 +181,7 @@ def login_view(request):
                 request,
                 "Too many failed login attempts. Please wait 15 minutes and try again.",
             )
-            return render(request, 'auth/login.html', status=429)
+            return _retry_after(render(request, 'auth/login.html', status=429), settings.LOGIN_LOCKOUT_SECONDS)
 
         # Remember the guest session before login() rotates the session key,
         # so the guest's cart can be merged into the user's cart.
@@ -306,7 +312,7 @@ class CustomPasswordResetView(PasswordResetView):
         if per_ip or per_email:
             messages.error(request, "Too many password reset requests. Please try again in an hour.")
             context = self.get_context_data(form=self.get_form())
-            return self.render_to_response(context, status=429)
+            return _retry_after(self.render_to_response(context, status=429), 3600)
         return super().post(request, *args, **kwargs)
 
 

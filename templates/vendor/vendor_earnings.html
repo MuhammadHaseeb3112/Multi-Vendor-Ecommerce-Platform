@@ -94,7 +94,7 @@
           </div>
         </div>
 
-        <form method="post" onsubmit="return confirmWithdrawal();">
+        <form method="post" id="withdraw-form">
           {% csrf_token %}
           <div class="mb-3">
             <label for="amount" class="form-label">Withdrawal Amount (PKR)</label>
@@ -137,11 +137,13 @@
   </div>
 </div>
 
-<script>
-  function confirmWithdrawal() {
+<script nonce="{{ csp_nonce }}">
+  document.getElementById("withdraw-form").addEventListener("submit", function (event) {
     const amount = document.getElementById("amount").value;
-    return confirm("Are you sure you want to withdraw PKR" + amount + "?\nBank: {{ vendor.bank_name }}\nAccount: {{ vendor.account_number }}");
-  }
+    if (!confirm("Are you sure you want to withdraw PKR" + amount + "?\nBank: {{ vendor.bank_name|escapejs }}\nAccount: {{ vendor.account_number|escapejs }}")) {
+      event.preventDefault();
+    }
+  });
 </script>
 {% include 'includes/footer.html' %}
 {% endblock %}

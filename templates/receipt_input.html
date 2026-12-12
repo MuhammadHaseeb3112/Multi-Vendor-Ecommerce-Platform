@@ -32,27 +32,28 @@
 <body>
   <div class="receipt-form">
     <h2>View Order Receipt</h2>
-    <form method="get" action="{% url 'receipt_input' %}" onsubmit="event.preventDefault(); redirectToReceipt();">
+    {% if error %}<div class="alert alert-danger py-2" role="alert">{{ error }}</div>{% endif %}
+    <form method="post" action="{% url 'receipt_input' %}">
+      {% csrf_token %}
       <div class="mb-3">
-        <label for="orderID" class="form-label">Enter Order ID</label>
-        <input type="number" class="form-control" id="orderID" required placeholder="e.g. 1024">
+        <label for="orderID" class="form-label">Order number</label>
+        <input type="number" class="form-control" id="orderID" name="order_id" min="1" required placeholder="e.g. 1024" value="{{ order_id }}">
       </div>
-      <button type="submit" class="btn btn-primary w-100" style="background-color:#BB2D3B; border-color:#BB2D3B; color:#fff;">View
-        Receipt</button>
+      <div class="mb-3">
+        <label for="orderEmail" class="form-label">Email used for the order</label>
+        <input type="email" class="form-control" id="orderEmail" name="email" autocomplete="email" value="{{ email }}"
+          {% if not user.is_authenticated %}required{% endif %}>
+        {% if user.is_authenticated %}
+        <div class="form-text">Signed in: your own orders open without the email.</div>
+        {% else %}
+        <div class="form-text">Have an account? <a href="{% url 'login' %}?next={% url 'receipt_input' %}">Log in</a> to open your orders without the email.</div>
+        {% endif %}
+      </div>
+      <button type="submit" class="btn w-100" style="background-color:#BB2D3B; border-color:#BB2D3B; color:#fff;">View Receipt</button>
     </form>
     <hr>
-    <h6 class="text-center">Designed by MarketHub Team With ❤</h6>
-
+    <h6 class="text-center">Designed by MarketHub Team With &#10084;</h6>
   </div>
-
-  <script>
-    function redirectToReceipt() {
-      const orderId = document.getElementById('orderID').value;
-      if (orderId) {
-        window.location.href = `/receipt/${orderId}/`;
-      }
-    }
-  </script>
 </body>
 
 </html>

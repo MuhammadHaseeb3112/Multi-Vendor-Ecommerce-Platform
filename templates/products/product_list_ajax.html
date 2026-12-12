@@ -106,7 +106,7 @@
   }
 </style>
 
-<script>
+<script nonce="{{ csp_nonce }}">
   document.querySelectorAll(".quick-view-btn").forEach(button => {
     button.addEventListener("click", () => {
       document.getElementById("quickViewModalLabel").textContent = button.dataset.name;

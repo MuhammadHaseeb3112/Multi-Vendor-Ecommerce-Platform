@@ -169,7 +169,7 @@
                   <a href="{% url 'admin_edit_withdrawal' withdrawal.id %}" class="btn btn-primary btn-sm mb-1">Edit</a>
                   <form action="{% url 'admin_delete_withdrawal' withdrawal.id %}" method="post" class="d-inline">
                     {% csrf_token %}
-                    <button type="submit" class="btn btn-outline-danger btn-sm" onclick="return confirm('Are you sure?')">Delete</button>
+                    <button type="submit" class="btn btn-outline-danger btn-sm" data-confirm="Are you sure?">Delete</button>
                   </form>
                 </td>
               </tr>
@@ -233,7 +233,7 @@
 </div>
 
 <!-- Modal Script -->
-<script>
+<script nonce="{{ csp_nonce }}">
 document.addEventListener('DOMContentLoaded', function () {
   const confirmModal = document.getElementById('confirmModal');
   const form = document.getElementById('confirmActionForm');

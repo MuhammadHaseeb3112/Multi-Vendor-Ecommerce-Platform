@@ -154,7 +154,7 @@
                 </td>
                 <td>
                   <a href="{% url 'admin-coupon-edit' coupon.id %}" class="btn btn-sm btn-primary">Edit</a>
-                  <form method="post" action="{% url 'admin-coupon-delete' coupon.id %}" class="d-inline" onsubmit="return confirm('Delete this coupon?');">{% csrf_token %}<button type="submit" class="btn btn-sm btn-danger">Delete</button></form>
+                  <form method="post" action="{% url 'admin-coupon-delete' coupon.id %}" class="d-inline" data-confirm="Delete this coupon?">{% csrf_token %}<button type="submit" class="btn btn-sm btn-danger">Delete</button></form>
                 </td>
               </tr>
               {% empty %}
@@ -189,7 +189,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
+<script nonce="{{ csp_nonce }}">
   document.querySelectorAll('.toggle-status-btn').forEach(btn => {
     btn.addEventListener('click', function () {
       const id = this.dataset.id;
