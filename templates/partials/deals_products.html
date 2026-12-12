@@ -1,3 +1,4 @@
+{% load product_images %}
 {% load static %}
 <style>
   /* --- Custom CSS --- */
@@ -75,7 +76,7 @@
     <!-- Category Info -->
     <div class="col-lg-4 mb-4">
       <div class="card shadow-sm border-0 h-100">
-        <img loading="lazy" decoding="async" src="{{ deals_category.image.url }}" alt="{{ deals_category.name }}" class="card-img-top" style="height: 320px; object-fit: cover;">
+        {% product_img deals_category 400 alt=deals_category.name class="card-img-top" style="height: 320px; object-fit: cover;" %}
         <div class="card-body text-center">
           <h3 class="h4 card-title">{{ deals_category.name }}</h3>
           <p class="text-muted">{{ deals_category.description|truncatewords:20 }}</p>
@@ -105,8 +106,7 @@
             </button>
 
             <a href="{% url 'product_detail' slug=product.slug %}">
-              <img src="{{ product.image.url }}" class="card-img-top rounded-top-4 img-fluid" alt="{{ product.name }}"
-                loading="lazy" style="height: 300px; object-fit: cover;">
+              {% product_img product 400 class="card-img-top rounded-top-4 img-fluid" alt=product.name style="height: 300px; object-fit: cover;" %}
             </a>
 
             <div class="card-body d-flex flex-column px-3 pb-3">

@@ -1,8 +1,9 @@
 name: CI
 
-# Runs the test suite on PostgreSQL (the same database as production) for
-# every push and pull request. On main, a green run triggers the Deploy
-# workflow.
+# On every push and pull request: lint (ruff), dependency audit (pip-audit),
+# migration check, Django system checks and the test suite on PostgreSQL +
+# Redis (the same services as production). On main, a green run triggers
+# the Deploy workflow.
 
 on:
   push:
@@ -32,6 +33,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
 
     env:
       SECRET_KEY: ci-only-not-secret
@@ -52,7 +62,13 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Audit dependencies for known vulnerabilities
+        run: pip-audit -r requirements.txt
 
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run
@@ -62,3 +78,8 @@ jobs:
 
       - name: Run tests
         run: python manage.py test api -v 2
+
+      - name: Run the cache-dependent tests against Redis
+        env:
+          REDIS_URL: redis://localhost:6379/0
+        run: python manage.py test api.tests.CachingTests api.tests.ThrottleTests api.tests.ObservabilityTests -v 2

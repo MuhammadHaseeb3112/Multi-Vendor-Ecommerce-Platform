@@ -1,7 +1,9 @@
 import os
 import sys
-from django.core.exceptions import ImproperlyConfigured
 from pathlib import Path
+
+from django.contrib.messages import constants as messages
+from django.core.exceptions import ImproperlyConfigured
 from django.utils.csp import CSP
 from dotenv import load_dotenv
 
@@ -66,7 +68,7 @@ SECURE_CSP = {
 # Application definition
 
 INSTALLED_APPS = [
-   
+
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -74,6 +76,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'django.contrib.sitemaps',
+    'django.contrib.postgres',
     'api',
     'crispy_forms',
     'crispy_bootstrap5',
@@ -85,6 +88,7 @@ CART_SESSION_ID = "cart"
 CRISPY_ALLOWED_TEMPLATE_PACKS = "bootstrap5"
 CRISPY_TEMPLATE_PACK = "bootstrap5"
 MIDDLEWARE = [
+    'api.observability.RequestIDMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -119,6 +123,7 @@ TEMPLATES = [
                 'api.context_processors.cart_total_items',
                 'api.context_processors.categories',
                 'api.context_processors.demo',
+                'api.context_processors.monitoring',
             ],
         },
     },
@@ -138,6 +143,21 @@ CACHES = {
         "LOCATION": "django_cache",
     }
 }
+# Redis when REDIS_URL is set (production): page caches and the login/sign-up
+# limits then live in Redis, still shared by all workers.
+REDIS_URL = os.getenv("REDIS_URL", "")
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+            "KEY_PREFIX": "markethub",
+            "TIMEOUT": 300,
+        }
+    }
+    # Sessions are still saved in the database, but read from Redis: one
+    # database query less on every signed-in page.
+    SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
 
 # Brute-force protection for the login form (see api/ratelimit.py)
 LOGIN_MAX_FAILURES = 5
@@ -173,8 +193,7 @@ else:
             "NAME": BASE_DIR / "db.sqlite3",
         }
     }
-AUTH_USER_MODEL = 'api.CustomUser' 
-from django.contrib.messages import constants as messages
+AUTH_USER_MODEL = 'api.CustomUser'
 MESSAGE_TAGS = {
     messages.DEBUG: 'secondary',
     messages.INFO: 'info',
@@ -211,7 +230,7 @@ TIME_ZONE = 'Asia/Karachi'
 
 USE_I18N = True
 
-USE_TZ = True 
+USE_TZ = True
 
 
 # ==========================================================
@@ -284,3 +303,68 @@ LOGOUT_REDIRECT_URL = '/'     # after logout
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+# ---------------------------------------------------------------------------
+# Logging: one JSON object per line with the request ID (api/observability.py).
+# LOG_FORMAT=text gives plain lines (default when DEBUG is on).
+# ---------------------------------------------------------------------------
+LOG_FORMAT = os.getenv("LOG_FORMAT", "text" if DEBUG else "json")
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"request_id": {"()": "api.observability.RequestIDFilter"}},
+    "formatters": {
+        "json": {"()": "api.observability.JSONFormatter"},
+        "text": {"format": "%(asctime)s %(levelname)s %(name)s [%(request_id)s] %(message)s"},
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": LOG_FORMAT,
+            "filters": ["request_id"],
+        },
+    },
+    "root": {"handlers": ["console"], "level": LOG_LEVEL},
+    "loggers": {
+        # Our own access line replaces Django's request log and Gunicorn's.
+        "django.server": {"level": "WARNING"},
+        "markethub.access": {"level": "WARNING" if "test" in sys.argv else "INFO"},
+        # Expected 404/429s in the test run are noise.
+        "django.request": {"level": "ERROR" if "test" in sys.argv else "WARNING"},
+    },
+}
+
+# ---------------------------------------------------------------------------
+# Error reporting (Sentry). Off unless SENTRY_DSN is set. The browser side
+# uses SENTRY_FRONTEND_DSN (or the same DSN) and a self-hosted SDK file.
+# ---------------------------------------------------------------------------
+SENTRY_DSN = os.getenv("SENTRY_DSN", "")
+SENTRY_FRONTEND_DSN = os.getenv("SENTRY_FRONTEND_DSN", SENTRY_DSN)
+SENTRY_ENVIRONMENT = os.getenv("SENTRY_ENVIRONMENT", "production" if not DEBUG else "development")
+SENTRY_RELEASE = os.getenv("GIT_SHA", "")
+if SENTRY_DSN and "test" not in sys.argv:
+    from api.observability import init_sentry
+    init_sentry(SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE,
+                float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0")))
+if SENTRY_FRONTEND_DSN:
+    # The browser SDK posts errors to the DSN's host: allow only that host.
+    from urllib.parse import urlsplit
+    SECURE_CSP["connect-src"].append(f"https://{urlsplit(SENTRY_FRONTEND_DSN).hostname}")
+
+# ---------------------------------------------------------------------------
+# Development only: Django Debug Toolbar (pip install -r requirements-dev.txt).
+# Shows the SQL each page runs, to catch N+1 queries.
+# ---------------------------------------------------------------------------
+ENABLE_DEBUG_TOOLBAR = DEBUG and os.getenv("DEBUG_TOOLBAR", "True") == "True" and "test" not in sys.argv
+if ENABLE_DEBUG_TOOLBAR:
+    try:
+        import debug_toolbar  # noqa: F401
+    except ImportError:
+        ENABLE_DEBUG_TOOLBAR = False
+if ENABLE_DEBUG_TOOLBAR:
+    INSTALLED_APPS.append("debug_toolbar")
+    MIDDLEWARE.insert(1, "debug_toolbar.middleware.DebugToolbarMiddleware")
+    INTERNAL_IPS = ["127.0.0.1"]
+

@@ -1,6 +1,7 @@
+{% load product_images %}
 <div class="row g-4">
   <div class="col-md-6">
-    <img loading="lazy" decoding="async" src="{{ product.image.url }}" alt="{{ product.name }}" class="img-fluid rounded">
+    {% product_img product 800 alt=product.name class="img-fluid rounded" %}
   </div>
   <div class="col-md-6">
     <h5 class="fw-bold">{{ product.name }}</h5>

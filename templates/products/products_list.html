@@ -24,6 +24,7 @@
         <div id="productContainer">
           {% include 'products/product_list_ajax.html' %}
         </div>
+        {% if page_obj %}{% include 'includes/pagination.html' with page_obj=page_obj %}{% else %}{% include 'includes/pagination.html' with page_obj=products %}{% endif %}
       </div>
 
     </div>

@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load product_images %}
 {% load static %}
 {% block title %}Shop All Products: Electronics, Fashion &amp; Home | MarketHub{% endblock %}
 {% block og_title %}Shop All Products | MarketHub{% endblock %}
@@ -104,7 +105,7 @@
           {% for product in products %}
             <div class="col-6 col-md-6 col-lg-4">
               <div class="card card-hover shop-card h-100 border-0 shadow-sm rounded-4">
-                <img loading="lazy" decoding="async" src="{{ product.image.url }}" class="card-img-top" alt="{{ product.name }}">
+                {% product_img product 400 class="card-img-top" alt=product.name %}
                 <div class="card-body">
                   <h6 class="fw-semibold mb-2">{{ product.name|truncatechars:30 }}</h6>
                   <p class="text-muted-small mb-2 d-none d-sm-block">{{ product.short_details|truncatechars:60 }}</p>
@@ -122,6 +123,7 @@
           </div>
         {% endif %}
       </div>
+      {% include 'includes/pagination.html' with page_obj=products %}
     </section>
   </div>
 </div>

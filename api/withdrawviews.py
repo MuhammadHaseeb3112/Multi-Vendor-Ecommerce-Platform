@@ -1,6 +1,5 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import user_passes_test
-from django.core.paginator import Paginator
 
 # withdrawviews.py
 from django.shortcuts import get_object_or_404, redirect, render
@@ -8,6 +7,7 @@ from django.views.decorators.http import require_POST
 
 from .forms import VendorBankForm
 from .models import Vendor
+from .pagination import paginate
 
 
 def is_admin(user):
@@ -16,11 +16,9 @@ def is_admin(user):
 @user_passes_test(is_admin)
 def vendor_withdrawal_preferences(request):
     query = request.GET.get('q', '')
-    vendor_list = Vendor.objects.filter(business_name__icontains=query).order_by('-created_at')
+    vendor_list = Vendor.objects.filter(business_name__icontains=query).select_related('user').order_by('-created_at')
 
-    paginator = Paginator(vendor_list, 10)
-    page_number = request.GET.get('page')
-    vendors = paginator.get_page(page_number)
+    vendors = paginate(request, vendor_list, 10)
 
     return render(request, 'admin/withdrawal_method.html', {
         'vendors': vendors,

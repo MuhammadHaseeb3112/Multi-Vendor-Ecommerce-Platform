@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib import messages
 from django.shortcuts import redirect
+from django.utils.functional import SimpleLazyObject
 
 from .models import Cart
 
@@ -14,7 +15,11 @@ class MediaCacheMiddleware:
     def __call__(self, request):
         response = self.get_response(request)
         if request.path.startswith('/media/') and response.status_code == 200:
-            response['Cache-Control'] = 'public, max-age=604800'
+            if request.path.startswith('/media/thumbs/'):
+                # Named after the image's content hash: never changes.
+                response['Cache-Control'] = 'public, max-age=31536000, immutable'
+            else:
+                response['Cache-Control'] = 'public, max-age=604800'
         return response
 
 
@@ -48,20 +53,11 @@ class CartMiddleware:
         if request.path.startswith(('/media/', '/static/')):
             return self.get_response(request)
 
-        # Ensure session exists for anonymous users
-        if not request.session.session_key:
-            request.session.create()
-
-        if request.user.is_authenticated:
-            # Get or create cart for logged-in user
-            cart = Cart.for_user(request.user)
-        else:
-            # Get or create cart for anonymous user by session key
-            session_key = request.session.session_key
-            cart, _ = Cart.objects.get_or_create(session_key=session_key)
-
-        # Attach the cart instance to the request object
-        request.cart = cart
+        # The cart is looked up (and, for a first-time guest, the session and
+        # cart rows created) only when something actually uses request.cart,
+        # e.g. adding to the cart. A guest who is just browsing costs no
+        # database writes, which keeps first page loads (and crawlers) cheap.
+        request.cart = SimpleLazyObject(lambda: Cart.get_or_create_cart(request))
 
         # Continue processing request
         response = self.get_response(request)

@@ -157,6 +157,7 @@
         </div>
         {% endfor %}
       </div>
+{% include 'includes/pagination.html' with page_obj=orders %}
       {% else %}
       <div class="text-center text-muted mt-5">
         <p>You haven't placed any orders yet.</p>

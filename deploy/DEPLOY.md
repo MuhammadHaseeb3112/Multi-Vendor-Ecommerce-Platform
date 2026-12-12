@@ -57,25 +57,80 @@ crontab -e
 30 3 * * * cd ~/markethub && docker compose -p markethub -f deploy/compose.prod.yml --env-file deploy/.env.prod exec -T markethub-web python manage.py seed_demo --reset >> ~/markethub-reset.log 2>&1
 ```
 
-## 6. Database backups
+## 6. Backups (database + uploads, off the server)
 
-`deploy/backup.sh` dumps the database to `~/backups/markethub/` (gzip, owner-only
-permissions) and keeps the last 14 days. Run it from cron a few minutes before
-the nightly reset:
+`deploy/backup.sh` runs `pg_dump` (custom format, compressed) and archives the
+uploaded media, checks that the dump can be read, keeps **7 daily and 4
+weekly** (Sunday) backups in `~/backups/markethub/`, and copies them to an
+S3-compatible bucket with the same retention. Fill in the `BACKUP_S3_*`
+settings in `deploy/.env.prod` (see `env.prod.example`; Oracle Object Storage
+works through its S3-compatible endpoint). Without a bucket the script still
+backs up locally and prints a warning.
 
 ```bash
 crontab -e
-# 22:15 UTC (03:15 in Pakistan), before the demo reset
+# daily at 22:15 UTC (03:15 in Pakistan), before the demo reset
 15 22 * * * bash ~/markethub/deploy/backup.sh >> ~/markethub-backup.log 2>&1
+# every Monday: prove the newest backup restores (scratch database, live data untouched)
+45 22 * * 1 bash ~/markethub/deploy/restore.sh --verify latest >> ~/markethub-backup.log 2>&1
 ```
 
-Restore a backup:
+The upload uses the `aws` CLI if it is installed, otherwise the official
+`amazon/aws-cli` Docker image (pulled on first use).
+
+### Restore
 
 ```bash
-gunzip -c ~/backups/markethub/markethub-YYYYmmdd-HHMM.sql.gz | \
-  docker compose -p markethub -f deploy/compose.prod.yml --env-file deploy/.env.prod \
-    exec -T db psql -U markethub -d markethub
+cd ~/markethub
+bash deploy/restore.sh --list                 # what is available (server + bucket)
+bash deploy/restore.sh --verify latest        # test only: scratch database, then dropped
+bash deploy/restore.sh latest                 # real restore (asks you to type "restore")
+bash deploy/restore.sh markethub-db-20261212-2215.dump   # a specific backup
 ```
+
+A real restore checks the backup in a scratch database first, saves the
+current database to `~/backups/markethub/pre-restore/`, stops the web
+container, restores the database and the media archive, starts the web
+container and waits for `/health/`. On a brand-new server it downloads the
+backup from the bucket.
+
+## 7. Monitoring
+
+- **Health:** `GET /health/` returns `{"status": "ok", "database": "ok", "cache": "ok"}`
+  (HTTP 503 if PostgreSQL or Redis does not answer). The container health check,
+  the deploy script and the uptime check use it.
+- **Uptime:** `.github/workflows/uptime.yml` calls `/health/` every 15 minutes;
+  a failed run sends GitHub's failure email. For SMS/phone alerts, also add
+  the URL to a free monitor such as UptimeRobot or Better Stack.
+- **Logs:** one JSON line per event with a `request_id`, also sent back as the
+  `X-Request-ID` response header. Find everything about one request:
+  `docker compose -p markethub -f deploy/compose.prod.yml --env-file deploy/.env.prod logs markethub-web | grep <request_id>`
+- **Errors:** set `SENTRY_DSN` to send server and browser errors to Sentry
+  (no personal data is sent). The release is the deployed git commit.
+
+## 8. Caddy (static files, media, compression)
+
+Static files are served by WhiteNoise with content-hashed names
+(`Cache-Control: max-age=31536000, immutable`, pre-compressed gzip/Brotli).
+Product thumbnails under `/media/thumbs/` are named after their content and
+cached for a year (`immutable`); other uploads for a week. Let Caddy compress
+the HTML too (zstd or gzip, whichever the browser supports) in the MarketHub
+site block of the shared Caddyfile:
+
+```
+mh-markethub.duckdns.org {
+	encode zstd gzip
+	reverse_proxy markethub-web:8000
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+}
+```
+
+The Caddyfile is built into the Caddy image (MHTalk's `deploy/Dockerfile.frontend`),
+so after changing it rebuild Caddy:
+`docker compose -p mhtalk -f docker-compose.prod.yml --env-file .env.prod build caddy`
+and then `... up -d --no-deps caddy` (always with `--env-file`).
 
 ## Updating
 

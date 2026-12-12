@@ -35,7 +35,7 @@ SERVICE="markethub-web"
 
 log() { echo "[deploy $(date +%H:%M:%S)] $*"; }
 
-image() { "${COMPOSE[@]}" config --images | grep -v '^postgres' | head -n1; }
+image() { "${COMPOSE[@]}" config --images | grep -v -E '^(postgres|redis)' | head -n1; }
 
 healthy() {
   local container status
@@ -47,7 +47,7 @@ healthy() {
       if [ -z "$DOMAIN" ] || [ "$DOMAIN" = "localhost" ]; then
         return 0
       fi
-      curl -fsS -o /dev/null --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/login/" && return 0
+      curl -fsS -o /dev/null --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/health/" && return 0
     fi
     sleep 5
   done
@@ -69,7 +69,8 @@ log "New version: ${CURRENT:0:7}"
 log "Building..."
 "${COMPOSE[@]}" build "$SERVICE"
 log "Starting..."
-"${COMPOSE[@]}" up -d --remove-orphans
+# GIT_SHA: the release name in Sentry error reports.
+GIT_SHA="$CURRENT" "${COMPOSE[@]}" up -d --remove-orphans
 
 if healthy; then
   log "Healthy. Deployed ${CURRENT:0:7}."

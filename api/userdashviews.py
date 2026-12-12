@@ -1,10 +1,10 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, redirect, render
 
 from .models import Cart, CartItem, Order, ProductColorVariant, ProductSizeVariant
+from .pagination import paginate
 from .tracking import find_trackable_order
 
 
@@ -13,14 +13,21 @@ def customer_dashboard(request):
     # Get all orders belonging to the logged-in user
     orders = Order.objects.filter(user=request.user).order_by('-created_at')
 
-    # Aggregate order counts by status
+    # All status counts in one query instead of five.
+    counts = orders.aggregate(
+        total=Count('id'),
+        pending=Count('id', filter=Q(status='Pending')),
+        delivered=Count('id', filter=Q(status='Delivered')),
+        cancelled=Count('id', filter=Q(status='Cancelled')),
+        shipped=Count('id', filter=Q(status='Shipped')),
+    )
     context = {
-        'orders': orders,
-        'total_orders': orders.count(),
-        'pending_orders': orders.filter(status='Pending').count(),
-        'delivered_orders': orders.filter(status='Delivered').count(),
-        'cancelled_orders': orders.filter(status='Cancelled').count(),
-        'shipped_orders': orders.filter(status='Shipped').count(),
+        'orders': paginate(request, orders.prefetch_related('items__product'), 10),
+        'total_orders': counts['total'],
+        'pending_orders': counts['pending'],
+        'delivered_orders': counts['delivered'],
+        'cancelled_orders': counts['cancelled'],
+        'shipped_orders': counts['shipped'],
     }
 
     return render(request, 'customers/customer_dashboard.html', context)
@@ -32,8 +39,8 @@ def order_detail(request, order_id):
 login_required
 @login_required
 def my_orders(request):
-    orders = Order.objects.filter(user=request.user).order_by('-created_at')
-    return render(request, 'customers/my_orders.html', {'orders': orders})
+    orders = Order.objects.filter(user=request.user).order_by('-created_at').select_related('payment').prefetch_related('items__product')
+    return render(request, 'customers/my_orders.html', {'orders': paginate(request, orders, 10)})
 @login_required
 def reorder_view(request, order_id):
     # Fetch the original order for the logged-in user
@@ -89,9 +96,7 @@ def order_history(request):
             Q(id__icontains=query) | Q(status__icontains=query)
         )
 
-    paginator = Paginator(orders.order_by('-created_at'), 10)  # 10 per page
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
+    page_obj = paginate(request, orders.order_by('-created_at'), 10)
 
     return render(request, 'customers/order_history.html', {
         'orders': page_obj,

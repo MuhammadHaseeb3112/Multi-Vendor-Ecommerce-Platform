@@ -212,6 +212,7 @@
           </tbody>
         </table>
       </div>
+{% include 'includes/pagination.html' with page_obj=payments %}
       {% else %}
       <div class="alert alert-info">No payments recorded in the system.</div>
       {% endif %}

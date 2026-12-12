@@ -4,13 +4,14 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.core.mail import send_mail
-from django.core.paginator import Paginator
 from django.db.models import Count, Prefetch, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from .caching import cached, fragment_key
 from .forms import CustomerForm
 from .models import Category, CustomUser, Product, ProductQuestion, Vendor, categories_with_products
+from .pagination import MAX_PAGE_SIZE, paginate
 from .tracking import find_trackable_order
 
 
@@ -18,31 +19,50 @@ def chunk_list(lst, n):
     for i in range(0, len(lst), n):
         yield lst[i:i + n]
 
-def home(request):
-    top_vendors = Vendor.objects.annotate(
+HOME_SECTIONS = {
+    "electronics": "electronics",
+    "deals": "deals",
+    "mens": "mens-fashion",
+    "women": "women-fashion",
+}
+
+
+def _home_data():
+    """Everything on the home page that only changes with the catalogue.
+    Cached for a few minutes (api/caching.py) and dropped on any product,
+    category, vendor or review change."""
+    top_vendors = list(Vendor.objects.annotate(
         product_count=Count('products')
     ).order_by('-product_count').prefetch_related(
         Prefetch('products', queryset=Product.objects.select_related('category', 'vendor'))
-    )[:4]
-    # Works on a fresh database too: missing categories just give empty sections.
+    )[:4])
     # select/prefetch the related rows the cards show (category, vendor, author,
     # reviews for the star rating) so the page runs a handful of queries, not hundreds.
     available = Product.objects.filter(is_available=True).select_related(
         'category', 'vendor', 'created_by'
     ).prefetch_related('reviews')
-    featured_category = Category.objects.filter(slug='electronics').first()
-    electronics_category = featured_category
-    electronics_products = available.filter(category__slug="electronics")[:3]
-    deals_category = Category.objects.filter(slug="deals").first()
-    deals_products = available.filter(category__slug="deals")[:3]
-    mens_category = Category.objects.filter(slug="mens-fashion").first()
-    mens_products = available.filter(category__slug="mens-fashion")[:3]
-    women_category = Category.objects.filter(slug="women-fashion").first()
-    women_products = available.filter(category__slug="women-fashion")[:3]
-    products = available.filter(category__slug="electronics")
-    
+    # Works on a fresh database too: missing categories just give empty sections.
+    by_slug = {c.slug: c for c in Category.objects.filter(slug__in=HOME_SECTIONS.values())}
+    data = {"top_vendors": top_vendors, "available": list(available.order_by('id')[:MAX_PAGE_SIZE])}
+    for key, slug in HOME_SECTIONS.items():
+        data[f"{key}_category"] = by_slug.get(slug)
+        data[f"{key}_products"] = [p for p in data["available"] if p.category.slug == slug][:3]
+    data["categories"] = list(categories_with_products())
+    return data
+
+
+def home(request):
+    data = cached("home", 5 * 60, _home_data)
+    top_vendors = data["top_vendors"]
+    available = data["available"]
+    featured_category = electronics_category = data["electronics_category"]
+    electronics_products = data["electronics_products"]
+    deals_category, deals_products = data["deals_category"], data["deals_products"]
+    mens_category, mens_products = data["mens_category"], data["mens_products"]
+    women_category, women_products = data["women_category"], data["women_products"]
+
     selected_category_id = request.GET.get('category')
-    categories = categories_with_products()
+    categories = data["categories"]
     for vendor in top_vendors:
         vendor.rating_float = float(vendor.average_rating)
     badge_options = {
@@ -61,15 +81,13 @@ def home(request):
     if selected_category_id:
         try:
             selected_category_id = int(selected_category_id)
-            products = available.filter(category__id=selected_category_id)
+            products = [p for p in available if p.category_id == selected_category_id]
         except ValueError:
             products = available
             selected_category_id = None
     else:
         products = available
         selected_category_id = None
-    # Evaluate once: the template loops over the products in more than one place.
-    products = list(products)
 
     for product in products:
         badge_label = random.choice(list(badge_options.keys()))
@@ -94,9 +112,12 @@ def home(request):
         'women_category': women_category,
         'women_products': women_products,
         'top_vendors': top_vendors,
+        # The whole page body is the same for everyone: rendered HTML cached
+        # too (templates/home.html, {% cachedfragment %}).
+        'home_fragment_key': fragment_key('home-body', selected_category_id),
 
     })
-    
+
 def about_us(request):
     return render(request, 'about_us.html')
 
@@ -158,9 +179,7 @@ def customer_list(request):
     customers = CustomUser.objects.filter(is_customer=True).exclude(username__startswith="visitor_").order_by("-date_joined")
     if query:
         customers = customers.filter(Q(username__icontains=query) | Q(email__icontains=query))
-    paginator = Paginator(customers, 10)
-    page = request.GET.get('page')
-    customers = paginator.get_page(page)
+    customers = paginate(request, customers, 10)
     return render(request, 'admin/customers_list.html', {'customers': customers})
 
 @login_required
@@ -198,14 +217,15 @@ def customer_delete(request, pk):
 
 def category_products(request, slug):
     category = get_object_or_404(Category, slug=slug)
-    products = Product.objects.filter(category=category, is_available=True)
+    products = (Product.objects.filter(category=category, is_available=True)
+                .select_related('category', 'vendor', 'created_by').prefetch_related('reviews').order_by('-id'))
     return render(request, 'products/category_products.html', {
         'category': category,
-        'products': products
+        'products': paginate(request, products, 24),
     })
 def vendor_detail(request, vendor_slug):
     vendor = get_object_or_404(Vendor, vendor_slug=vendor_slug)
-    products = Product.objects.filter(vendor=vendor, is_available=True)
+    products = Product.objects.filter(vendor=vendor, is_available=True).select_related('category')
 
     # --- Filters ---
     min_price = request.GET.get('min_price')
@@ -254,6 +274,6 @@ def vendor_detail(request, vendor_slug):
     return render(request, 'vendor/vendor_details.html', {
         'vendor': vendor,
         'social_links': social_links,
-        'products': products,
+        'products': paginate(request, products, 24),
         'categories': categories,
     })

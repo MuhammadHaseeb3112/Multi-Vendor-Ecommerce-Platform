@@ -21,8 +21,8 @@ from django.urls import reverse_lazy
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
-from .forms import ProfileForm, UserForm, VendorForm
 from . import ratelimit
+from .forms import ProfileForm, UserForm, VendorForm
 from .models import Cart, Category, Product
 
 User = get_user_model()

@@ -4,6 +4,7 @@ from datetime import datetime
 
 from django.conf import settings
 
+from .caching import cached
 from .models import Cart, categories_with_products
 
 
@@ -11,9 +12,21 @@ def add_year(request):
     return {'year': datetime.now().year}
 
 def cart_total_items(request):
-    cart = Cart.get_or_create_cart(request)
-    return {'cart': cart}
+    # A guest without a session has no cart yet: show an empty one without
+    # creating rows. Everyone else gets the request's (lazy) cart.
+    if not request.user.is_authenticated and not request.session.session_key:
+        return {'cart': None}
+    return {'cart': getattr(request, 'cart', None) or Cart.get_or_create_cart(request)}
 
+
+
+def monitoring(request):
+    """Settings the browser error reporter needs (empty when Sentry is off)."""
+    return {
+        "SENTRY_FRONTEND_DSN": settings.SENTRY_FRONTEND_DSN,
+        "SENTRY_ENVIRONMENT": settings.SENTRY_ENVIRONMENT,
+        "SENTRY_RELEASE": settings.SENTRY_RELEASE,
+    }
 
 
 def demo(request):
@@ -32,6 +45,7 @@ def demo(request):
 
 
 def categories(request):
+    # On every page (menus): cached, refreshed when the catalogue changes.
     return {
-        "categories": categories_with_products()
+        "categories": cached("nav-categories", 10 * 60, lambda: list(categories_with_products()))
     }

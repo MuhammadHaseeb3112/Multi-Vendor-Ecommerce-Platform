@@ -1,0 +1,14 @@
+# Lint settings (CI runs `ruff check .`).
+target-version = "py312"
+line-length = 120
+extend-exclude = ["api/migrations", "env", "staticfiles", "media"]
+
+[lint]
+# Pyflakes (real bugs: undefined names, unused imports...), pycodestyle errors
+# and warnings, import order, and a few bug-prone patterns from bugbear.
+select = ["F", "E", "W", "I", "B006", "B008", "B904"]
+# Long lines in templates-heavy view code are allowed.
+ignore = ["E501"]
+
+[lint.isort]
+known-first-party = ["api", "MarketHub"]

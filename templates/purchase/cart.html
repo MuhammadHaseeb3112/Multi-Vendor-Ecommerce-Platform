@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load product_images %}
 {% block title %}Your Cart{% endblock %}
 {% load static %}
 
@@ -115,7 +116,7 @@
                     {% for item in items %}
                     <tr>
                         <td class="fw-semibold text-start d-flex align-items-center gap-3 px-3">
-                            <img src="{{ item.product.image.url }}" alt="{{ item.product.name }}" class="img-thumbnail">
+                            {% product_img item.product 160 alt=item.product.name class="img-thumbnail" %}
                             <div>
                                 {{ item.product.name }}<br>
                                 {% if item.product.stock > 0 %}

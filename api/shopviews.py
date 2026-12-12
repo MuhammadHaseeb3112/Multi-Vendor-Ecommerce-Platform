@@ -1,8 +1,9 @@
-from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import render
 
 from .models import Category, Product, categories_with_products
+from .pagination import paginate
+from .search import search
 
 
 def _category_id(value):
@@ -29,23 +30,21 @@ def shop_view(request):
     if selected_category:
         products = products.filter(category_id=selected_category)
 
-    # Search: product name, brand, short description or category name
+    # Search: product name, brand, tags, short description or category name
+    # (full-text on PostgreSQL, best matches first; see api/search.py)
     if search_query:
-        products = products.filter(
-            Q(name__icontains=search_query)
-            | Q(brand__icontains=search_query)
-            | Q(short_details__icontains=search_query)
-            | Q(category__name__icontains=search_query)
-        )
+        products = search(products, search_query)
 
-    # Sorting
+    # Sorting (a price sort overrides relevance)
     if sort_by == 'price_low':
-        products = products.order_by('base_price')
+        products = products.order_by('base_price', 'id')
     elif sort_by == 'price_high':
-        products = products.order_by('-base_price')
+        products = products.order_by('-base_price', 'id')
+    elif not search_query:
+        products = products.order_by('-id')
 
     context = {
-        'products': products,
+        'products': paginate(request, products, 24),
         'categories': categories,
         'selected_category': selected_category,
         'search_query': search_query,

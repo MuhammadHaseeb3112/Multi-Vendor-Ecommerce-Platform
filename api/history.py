@@ -8,6 +8,7 @@ from django.shortcuts import redirect, render
 from django.views.decorators.csrf import csrf_protect
 
 from .models import Payment
+from .pagination import paginate
 
 
 @login_required
@@ -18,13 +19,13 @@ def admin_payment_history(request):
     if not request.user.is_staff:
         messages.error(request, "You do not have permission to access this page.")
         return redirect('home')
-    
+
     # Fetch payments with related order and user, and prefetch order items and their products' vendors
-    payments = Payment.objects.select_related('order__user').prefetch_related('order__items__product__vendor').all().order_by('-order__created_at')
-    latest_payment = payments.first() if payments.exists() else None
-    
+    payments = Payment.objects.select_related('order__user__vendor').all().order_by('-order__created_at')
+    latest_payment = payments.first()
+
     context = {
-        'payments': payments,
+        'payments': paginate(request, payments, 20),
         'latest_payment': latest_payment,
     }
     return render(request, 'admin/payment_history.html', context)
@@ -37,28 +38,28 @@ def admin_update_payment_method(request):
     """
     if not request.user.is_staff:
         return JsonResponse({'success': False, 'message': 'Unauthorized'}, status=403)
-    
+
     if request.method == 'POST':
         card_number = request.POST.get('card_number', '').replace(' ', '')
         expiry = request.POST.get('expiry', '')
         cvv = request.POST.get('cvv', '')
-        
+
         # Basic validation
         if not card_number or not expiry or not cvv:
             return JsonResponse({'success': False, 'message': 'All fields are required.'}, status=400)
-        
+
         # Validate card number (basic format check)
         if not re.match(r'^\d{12,19}$', card_number):
             return JsonResponse({'success': False, 'message': 'Invalid card number.'}, status=400)
-        
+
         # Validate expiry format (MM/YY)
         if not re.match(r'^\d{2}/\d{2}$', expiry):
             return JsonResponse({'success': False, 'message': 'Invalid expiry date format. Use MM/YY.'}, status=400)
-        
+
         # Validate CVV
         if not re.match(r'^\d{3,4}$', cvv):
             return JsonResponse({'success': False, 'message': 'Invalid CVV.'}, status=400)
-        
+
         try:
             # Update the latest payment method
             payment = Payment.objects.select_related('order').latest('order__created_at')
@@ -67,13 +68,13 @@ def admin_update_payment_method(request):
             payment.expiry = expiry
             payment.cvv = ''
             payment.save()
-            
+
             return JsonResponse({'success': True, 'message': 'Payment method updated successfully.'})
         except ObjectDoesNotExist:
             return JsonResponse({'success': False, 'message': 'No payment method found.'}, status=404)
         except Exception:
             return JsonResponse({'success': False, 'message': 'Could not update payment method.'}, status=500)
-    
+
     return JsonResponse({'success': False, 'message': 'Invalid request method.'}, status=400)
 
 @csrf_protect
@@ -85,7 +86,7 @@ def admin_delete_payment_method(request):
     if not request.user.is_staff:
         messages.error(request, "You do not have permission to perform this action.")
         return redirect('admin_payment_history')
-    
+
     if request.method == 'POST':
         payment_id = request.POST.get('payment_id')
         try:
@@ -96,5 +97,5 @@ def admin_delete_payment_method(request):
             messages.error(request, "Payment method not found.")
         except Exception as e:
             messages.error(request, f"Error deleting payment method: {str(e)}")
-    
+
     return redirect('admin_payment_history')

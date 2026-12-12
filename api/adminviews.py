@@ -3,8 +3,8 @@ import csv
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.core.mail import EmailMultiAlternatives, send_mail
-from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import Count, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
@@ -14,6 +14,8 @@ from django.utils.timezone import now
 from django.views.decorators.http import require_POST
 from reportlab.pdfgen import canvas
 
+from . import inventory
+from .caching import CATALOG, ORDERS, cached
 from .forms import CouponForm, ProductForm, VendorBankForm
 from .models import (  # adjust if needed
     Coupon,
@@ -25,29 +27,41 @@ from .models import (  # adjust if needed
     Withdrawal,
     settings,
 )
+from .pagination import paginate
 
 
 def is_admin(user):
     return user.is_superuser
 
-@user_passes_test(is_admin)
-def admin_dashboard(request):
-    context = {
+def _admin_dashboard_stats():
+    orders = Order.objects.aggregate(
+        pending=Count('id', filter=Q(status='Pending')),
+        shipped=Count('id', filter=Q(status='Shipped')),
+        delivered=Count('id', filter=Q(status='Delivered')),
+        cancelled=Count('id', filter=Q(status='Cancelled')),
+    )
+    return {
         "total_products": Product.objects.count(),
         "total_vendors": Vendor.objects.count(),
         "total_customers": CustomUser.objects.filter(is_vendor=False).exclude(username__startswith="visitor_").count(),
-        "pending_orders": Order.objects.filter(status='Pending').count(),
-        "shipped_orders": Order.objects.filter(status='Shipped').count(),
-        "delivered_orders": Order.objects.filter(status='Delivered').count(),
-        "cancelled_orders": Order.objects.filter(status='Cancelled').count(),
+        "pending_orders": orders['pending'],
+        "shipped_orders": orders['shipped'],
+        "delivered_orders": orders['delivered'],
+        "cancelled_orders": orders['cancelled'],
     }
+
+
+@user_passes_test(is_admin)
+def admin_dashboard(request):
+    # Cached for a minute and dropped on any catalogue/order/account change.
+    context = cached("admin-dashboard", 60, _admin_dashboard_stats, groups=(CATALOG, ORDERS))
     return render(request, "admin/admin_dashboard.html", context)
 @user_passes_test(is_admin)
 def admin_product_list(request):
     vendor_id = request.GET.get('vendor')
     status = request.GET.get('status')
 
-    products = Product.objects.all()
+    products = Product.objects.select_related('vendor', 'category')
 
     if vendor_id:
         products = products.filter(vendor__id=vendor_id)
@@ -56,13 +70,12 @@ def admin_product_list(request):
     elif status == 'unavailable':
         products = products.filter(is_available=False)
 
-    total_products = products.count()
-    available_products = products.filter(is_available=True).count()
+    counts = products.aggregate(total=Count('id'), available=Count('id', filter=Q(is_available=True)))
+    total_products = counts['total']
+    available_products = counts['available']
     unavailable_products = total_products - available_products
 
-    paginator = Paginator(products.order_by('-id'), 10)
-    page = request.GET.get('page')
-    page_obj = paginator.get_page(page)
+    page_obj = paginate(request, products.order_by('-id'), 10)
 
     querystring = ''
     if vendor_id:
@@ -75,7 +88,7 @@ def admin_product_list(request):
         'total_products': total_products,
         'available_products': available_products,
         'unavailable_products': unavailable_products,
-        'vendors': Vendor.objects.all(),
+        'vendors': Vendor.objects.only('id', 'business_name').order_by('business_name'),
         'filter_query': querystring
     })
 
@@ -118,7 +131,7 @@ def admin_manage_orders(request):
     status_filter = request.GET.get('status')
     export_csv = request.GET.get('export') == 'csv'
 
-    orders = Order.objects.all().select_related('user').prefetch_related('items')
+    orders = Order.objects.all().select_related('user').prefetch_related('items__product')
 
     # Search
     if query:
@@ -140,9 +153,7 @@ def admin_manage_orders(request):
         return response
 
     # Pagination
-    paginator = Paginator(orders.order_by('-created_at'), 10)
-    page = request.GET.get('page')
-    orders_page = paginator.get_page(page)
+    orders_page = paginate(request, orders.order_by('-created_at'), 10)
 
     context = {
         'orders': orders_page,
@@ -162,22 +173,16 @@ def admin_order_detail(request, order_id):
         action = request.POST.get('action')
 
         if action == 'mark_processing' and order.status == 'Pending':
-            stock_issue = False
-            for item in order_items:
-                if item.product.stock < item.quantity:
-                    stock_issue = True
-                    messages.error(request, f"Insufficient stock for product '{item.product.name}'.")
-                    break
-
-            if not stock_issue:
-                for item in order_items:
-                    product = item.product
-                    product.stock -= item.quantity
-                    product.save()
-
-                order.status = 'Processing'
-                order.save()
-                messages.success(request, "Order marked as Processing and stock updated.")
+            try:
+                with transaction.atomic():
+                    order = Order.objects.select_for_update().get(pk=order.pk)
+                    if order.status == 'Pending':
+                        inventory.take_for_order(order)
+                        order.status = 'Processing'
+                        order.save()
+                messages.success(request, "Order marked as Processing.")
+            except inventory.OutOfStock as exc:
+                messages.error(request, f"Insufficient stock for product '{exc}'.")
 
         elif action == 'mark_shipped' and order.status == 'Processing':
             order.status = 'Shipped'
@@ -192,9 +197,12 @@ def admin_order_detail(request, order_id):
             messages.success(request, "Order marked as Delivered.")
 
         elif action == 'cancel_order' and order.status in ['Pending', 'Processing']:
-            order.status = 'Cancelled'
-            
-            order.save()
+            with transaction.atomic():
+                order = Order.objects.select_for_update().get(pk=order.pk)
+                if order.status in ['Pending', 'Processing']:
+                    inventory.release_for_order(order)  # stock goes back on sale
+                    order.status = 'Cancelled'
+                    order.save()
             messages.success(request, "Order has been cancelled.")
 
         elif action == 'update_shipping':
@@ -212,20 +220,20 @@ def admin_order_detail(request, order_id):
     })
 @user_passes_test(is_admin)
 def admin_vendor_withdrawals(request):
-    withdrawals = Withdrawal.objects.select_related('vendor__user').all()
-    return render(request, 'admin/admin_vendor_withdrawals.html', {'withdrawals': withdrawals})
+    withdrawals = Withdrawal.objects.select_related('vendor__user').order_by('-requested_at')
+    return render(request, 'admin/admin_vendor_withdrawals.html', {'withdrawals': paginate(request, withdrawals, 20)})
 
 @user_passes_test(is_admin)
 def edit_withdrawal_view(request, pk):
     withdrawal = get_object_or_404(Withdrawal, pk=pk)
-    
+
     if request.method == 'POST':
         withdrawal.bank_name = request.POST['bank_name']
         withdrawal.account_number = request.POST['account_number']
         withdrawal.amount = request.POST['amount']
         withdrawal.status = request.POST['status']
         withdrawal.save()
-        
+
         messages.success(request, 'Withdrawal request updated successfully.')
         return redirect('admin_vendor_withdrawals')
 
@@ -235,10 +243,10 @@ def edit_withdrawal_view(request, pk):
 @require_POST
 def delete_withdrawal_view(request, pk):
     withdrawal = get_object_or_404(Withdrawal, pk=pk)
-    
+
     # Deleting withdrawal request
     withdrawal.delete()
-    
+
     messages.success(request, 'Withdrawal request deleted successfully.')
     return redirect('admin_vendor_withdrawals')
 
@@ -398,7 +406,7 @@ def create_coupon(request):
             return redirect('admin-coupon-create')  # or to list page
     else:
         form = CouponForm()
-    
+
     return render(request, 'admin/admin_coupon_create.html', {
         'form': form,
     })
@@ -425,9 +433,7 @@ def admin_coupon_list(request):
     if end_date:
         coupons = coupons.filter(created_at__date__lte=parse_date(end_date))
 
-    paginator = Paginator(coupons, 10)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
+    page_obj = paginate(request, coupons, 10)
 
     return render(request, 'admin/admin_coupon_list.html', {
         'coupons': page_obj,
@@ -448,7 +454,7 @@ def admin_coupon_edit(request, coupon_id):
     else:
         form = CouponForm(instance=coupon)
     return render(request, 'admin/admin_coupon_create.html', {'form': form})
-    
+
 
 @user_passes_test(is_admin)
 @require_POST

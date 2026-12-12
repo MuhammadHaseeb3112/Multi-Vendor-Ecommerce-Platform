@@ -6,6 +6,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from .models import Payment
+from .pagination import paginate
 
 
 @login_required
@@ -13,7 +14,7 @@ def payment_history(request):
     payments = Payment.objects.filter(order__user=request.user).select_related('order').order_by('-order__created_at')
     latest_payment = payments.first()
     return render(request, 'customers/payment_history.html', {
-        'payments': payments,
+        'payments': paginate(request, payments, 20),
         'latest_payment': latest_payment
     })
 

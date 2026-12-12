@@ -1,0 +1,5 @@
+# Development and CI tools (not installed in the production image).
+-r requirements.txt
+django-debug-toolbar==9.0.0
+ruff==0.17.7
+pip-audit==2.10.1

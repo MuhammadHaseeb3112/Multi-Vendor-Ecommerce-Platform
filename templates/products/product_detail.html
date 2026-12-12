@@ -1,9 +1,13 @@
 {% extends 'base.html' %}
+{% load product_images %}
 {% block title %}{{ product.name|default:"Product Details" }} | MarketHub{% endblock %}
 {% block meta_description %}{{ product.short_details|striptags|truncatechars:155 }}{% endblock %}
 {% block og_type %}product{% endblock %}
 {% block og_title %}{{ product.name }} | MarketHub{% endblock %}
 {% block og_description %}{{ product.short_details|striptags|truncatechars:200 }}{% endblock %}
+{% block extra_head %}
+<script type="application/ld+json" nonce="{{ csp_nonce }}">{{ structured_data }}</script>
+{% endblock %}
 {% block og_image %}{% if product.image %}{{ request.scheme }}://{{ request.get_host }}{{ product.image.url }}{% endif %}{% endblock %}
 {% load widget_tweaks %}
 
@@ -16,7 +20,7 @@
       <!-- Product Image -->
       <div class="col-md-6">
         <div class="card shadow-sm border-0 rounded-4">
-          <img src="{{ product.image.url }}" alt="{{ product.name }}" class="card-img-top rounded-4" style="object-fit: cover; height: 100%;">
+          {% product_img product 800 loading="eager" alt=product.name class="card-img-top rounded-4" style="object-fit: cover; height: 100%;" %}
         </div>
       </div>
 
@@ -126,8 +130,8 @@
     <!-- Customer Reviews -->
     <div class="mt-5">
       <h4 class="fw-bold mb-3"><i class="fas fa-comments me-2 text-primary"></i>Customer Reviews</h4>
-      {% if product.reviews.exists %}
-        {% for review in product.reviews.all %}
+      {% if reviews %}
+        {% for review in reviews %}
         <div class="card mb-3 border-0 rounded-4 shadow-sm">
           <div class="card-body">
             <h6 class="card-title">
@@ -179,7 +183,7 @@
       <div class="col-md-4 mb-4">
         <div class="card shadow-sm h-100 border-0 rounded-4">
           <a href="{{ related_product.get_absolute_url }}" class="text-decoration-none text-dark">
-            <img src="{{ related_product.image.url }}" class="card-img-top" alt="{{ related_product.name }}" style="height: 200px; object-fit: cover;">
+            {% product_img related_product 400 class="card-img-top" alt=related_product.name style="height: 200px; object-fit: cover;" %}
             <div class="card-body">
               <h5 class="card-title">{{ related_product.name }}</h5>
               <p class="text-muted mb-1"><i class="fas fa-tags"></i> {{ related_product.category.name }}</p>

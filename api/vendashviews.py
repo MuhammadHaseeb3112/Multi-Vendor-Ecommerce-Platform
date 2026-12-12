@@ -2,7 +2,6 @@ from django.conf import settings
 from django.contrib import messages  # Optional: if you want to show messages
 from django.contrib.auth.decorators import login_required
 from django.core.mail import send_mail
-from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, F, Q
 from django.http import Http404, HttpResponseForbidden
@@ -12,6 +11,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from . import inventory
+from .caching import CATALOG, ORDERS, cached
 from .forms import (
     ProductColorVariantForm,
     ProductForm,
@@ -31,6 +32,7 @@ from .models import (  # Update based on your actual models
     Withdrawal,
     models,
 )
+from .pagination import paginate
 
 
 @login_required
@@ -39,8 +41,14 @@ def vendor_dashboard(request):
         vendor = request.user.vendor  # This assumes a OneToOneField with related_name='vendor'
     except Vendor.DoesNotExist:
         return HttpResponseForbidden("You are not authorized to access the vendor dashboard.")
-    
-    
+
+
+    context = cached(f"vendor-dashboard-{vendor.pk}", 60, lambda: _vendor_stats(vendor), groups=(CATALOG, ORDERS))
+    context['vendor'] = vendor
+    return render(request, 'vendor/vendor_dashboard.html', context)
+
+
+def _vendor_stats(vendor):
     # Total products added by the vendor
     total_products = Product.objects.filter(vendor=vendor).count()
 
@@ -65,8 +73,7 @@ def vendor_dashboard(request):
         count = item['count']
         status_counts[status] = count
 
-    context = {
-        'vendor': vendor,
+    return {
         'total_products': total_products,
         'total_orders': total_orders,
         'pending_orders': status_counts['Pending'],
@@ -76,13 +83,11 @@ def vendor_dashboard(request):
         'cancelled_orders': status_counts['Cancelled'],
     }
 
-    return render(request, 'vendor/vendor_dashboard.html', context)
-
 @login_required
 def product_dashboard(request):
     vendor = get_object_or_404(Vendor, user=request.user)
-    products = Product.objects.filter(vendor=vendor)
-    return render(request, 'vendor/manage-products.html', {'products': products})
+    products = Product.objects.filter(vendor=vendor).select_related('category').order_by('-id')
+    return render(request, 'vendor/manage-products.html', {'products': paginate(request, products, 20)})
 
 @login_required
 def add_product(request):
@@ -222,14 +227,17 @@ def manage_orders(request):
     sold_items = OrderItem.objects.filter(product__in=vendor_products).select_related('order')
 
     # Extract orders from those items
-    vendor_orders = Order.objects.filter(id__in=sold_items.values_list('order_id', flat=True).distinct())
+    vendor_orders = (
+        Order.objects.filter(id__in=sold_items.values_list('order_id', flat=True).distinct())
+        .prefetch_related('items__product').order_by('-created_at')
+    )
 
     # Orders where this vendor purchased from others
-    my_orders = Order.objects.filter(user=request.user)
+    my_orders = Order.objects.filter(user=request.user).prefetch_related('items__product').order_by('-created_at')
 
     return render(request, 'vendor/manage_orders.html', {
-        'vendor_orders': vendor_orders,
-        'my_orders': my_orders,
+        'vendor_orders': paginate(request, vendor_orders, 10),
+        'my_orders': paginate(request, my_orders, 10, param='bought_page'),
     })
 
 
@@ -249,18 +257,17 @@ def vendor_order_detail(request, order_id):
         if action == 'mark_processing' and order.status == 'Pending':
             # Check stock before updating
             # Lock the rows and decrement atomically so two requests can't oversell.
+            # New orders already took their stock at checkout; older ones
+            # take it now (locked, all-or-nothing; api/inventory.py).
             try:
                 with transaction.atomic():
-                    for item in order_items:
-                        updated = Product.objects.filter(
-                            pk=item.product_id, stock__gte=item.quantity
-                        ).update(stock=F('stock') - item.quantity)
-                        if not updated:
-                            raise ValueError(item.product.name)
-                    order.status = 'Processing'
-                    order.save(update_fields=['status'])
-                messages.success(request, "Order marked as Processing and stock updated.")
-            except ValueError as exc:
+                    order = Order.objects.select_for_update().get(pk=order.pk)
+                    if order.status == 'Pending':
+                        inventory.take_for_order(order)
+                        order.status = 'Processing'
+                        order.save(update_fields=['status'])
+                messages.success(request, "Order marked as Processing.")
+            except inventory.OutOfStock as exc:
                 messages.error(request, f"Insufficient stock for product '{exc}'.")
 
         elif action == 'mark_shipped' and order.status == 'Processing':
@@ -294,7 +301,7 @@ def payment_history(request):
     payments = Payment.objects.filter(order__user=request.user).select_related('order').order_by('-order__created_at')
     latest_payment = payments.first()
     return render(request, 'vendor/payment_history.html', {
-        'payments': payments,
+        'payments': paginate(request, payments, 20),
         'latest_payment': latest_payment
     })
 @login_required
@@ -307,9 +314,7 @@ def order_history(request):
             Q(id__icontains=query) | Q(status__icontains=query)
         )
 
-    paginator = Paginator(orders.order_by('-created_at'), 10)  # 10 per page
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
+    page_obj = paginate(request, orders.order_by('-created_at'), 10)
 
     return render(request, 'vendor/order_history.html', {
         'orders': page_obj,
@@ -339,7 +344,7 @@ def edit_vendor_profile(request):
         form = VendorProfileForm(request.POST, request.FILES, instance=vendor)
         if form.is_valid():
             form.save()
-            return redirect('edit_profile') 
+            return redirect('edit_profile')
     else:
         form = VendorProfileForm(instance=vendor)
 
@@ -354,7 +359,7 @@ def update_product_stock(request, product_id):
         if form.is_valid():
             form.save()
             messages.success(request, "Stock Updated successfully.")
-            return redirect('product_dashboard')  
+            return redirect('product_dashboard')
     else:
         form = ProductStockForm(instance=product)
 
@@ -364,11 +369,10 @@ def vendor_earnings(request):
     vendor = Vendor.objects.get(user=request.user)
 
     # 1. Calculate total earnings from delivered orders
-    delivered_items = OrderItem.objects.filter(
+    total_earned = OrderItem.objects.filter(
         product__vendor=vendor,
         order__status='Delivered'
-    )
-    total_earned = sum(item.price * item.quantity for item in delivered_items)
+    ).aggregate(total=models.Sum(F('price') * F('quantity'), output_field=models.DecimalField(max_digits=14, decimal_places=2)))['total'] or 0
     vendor.total_earnings = total_earned
 
     # 2. Subtract withdrawals (pending or approved)
@@ -426,5 +430,5 @@ def vendor_earnings(request):
 
     return render(request, 'vendor/vendor_earnings.html', {
         'vendor': vendor,
-        'withdrawals': withdrawals,
+        'withdrawals': paginate(request, withdrawals, 20),
     })

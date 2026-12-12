@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load product_images %}
 {% load static %}
 {% block title %}{{ vendor.business_name }} Store | MarketHub{% endblock %}
 {% block meta_description %}{% if vendor.business_description %}{{ vendor.business_description|truncatechars:155 }}{% else %}Shop products from {{ vendor.business_name }} on MarketHub.{% endif %}{% endblock %}
@@ -102,7 +103,7 @@
         {% for product in products %}
           <div class="col-md-4">
             <div class="card h-100 border-0 shadow-sm">
-              <img loading="lazy" decoding="async" src="{{ product.image.url }}" class="card-img-top" style="height: 250px; object-fit: cover;" alt="{{ product.name }}">
+              {% product_img product 400 class="card-img-top" style="height: 250px; object-fit: cover;" alt=product.name %}
               <div class="card-body">
                 <h5 class="card-title">{{ product.name }}</h5>
                 <p class="card-text text-muted">{{ product.short_details|truncatechars:100 }}</p>
@@ -115,6 +116,7 @@
           <p class="text-muted">No products available for this vendor.</p>
         {% endfor %}
       </div>
+{% include 'includes/pagination.html' with page_obj=products %}
     </div>
   </div>
 </div>

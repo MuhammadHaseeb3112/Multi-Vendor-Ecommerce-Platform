@@ -12,6 +12,7 @@ from django.core.validators import FileExtensionValidator
 from django.db import models
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
+from django.utils.functional import cached_property
 from django.utils.text import slugify
 
 from .sandbox import SandboxManager
@@ -81,7 +82,7 @@ class Vendor(models.Model):
         ('PayPal', 'PayPal'),
     ])
     is_payment_info_verified = models.BooleanField(default=False)
-    
+
     agreed_to_terms = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     def save(self, *args, **kwargs):
@@ -107,7 +108,13 @@ class Withdrawal(models.Model):
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='Pending')
     requested_at = models.DateTimeField(auto_now_add=True)
     processed_at = models.DateTimeField(auto_now_add=True,null=True, blank=True)
-    
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['vendor', '-requested_at'], name='withdrawal_vendor_new_idx'),
+            models.Index(fields=['status', '-requested_at'], name='withdrawal_status_new_idx'),
+        ]
+
     def __str__(self):
         return f"{self.vendor.business_name} - ${self.amount} - {self.status}"
 # -------------------- Category --------------------
@@ -143,6 +150,11 @@ class Product(models.Model):
     base_price = models.DecimalField(max_digits=10, decimal_places=2)
     stock = models.PositiveIntegerField()
     image = models.ImageField(upload_to='products/')
+    # Filled in by api/images.py when the WebP thumbnails are made.
+    image_hash = models.CharField(max_length=16, blank=True, default='', editable=False)
+    image_width = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    image_height = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    thumb_source = models.CharField(max_length=255, blank=True, default='', editable=False)
     is_available = models.BooleanField(default=False)
     tags = models.CharField(max_length=255, blank=True, help_text="Comma-separated tags")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -159,6 +171,17 @@ class Product(models.Model):
                 slug, n = f"{base}-{n}", n + 1
             self.slug = slug
         super().save(*args, **kwargs)
+
+    class Meta:
+        # Filters, sorting and search on the shop, category, vendor and admin
+        # pages (vendor and category already get an index as foreign keys).
+        indexes = [
+            models.Index(fields=['is_available', 'category'], name='product_avail_cat_idx'),
+            models.Index(fields=['is_available', 'base_price'], name='product_avail_price_idx'),
+            models.Index(fields=['is_available', '-created_at'], name='product_avail_new_idx'),
+            models.Index(fields=['vendor', 'is_available'], name='product_vendor_avail_idx'),
+            models.Index(fields=['brand'], name='product_brand_idx'),
+        ]
 
     def average_rating(self):
         # One pass over self.reviews.all() so a prefetch_related('reviews')
@@ -307,6 +330,15 @@ class Cart(models.Model):
     def total_items(self):
         return sum(item.quantity for item in self.items.all())
 
+    @cached_property
+    def header_items(self):
+        """The cart lines for the header (one query, products included)."""
+        return list(self.items.select_related('product', 'color', 'size'))
+
+    @cached_property
+    def header_count(self):
+        return sum(item.quantity for item in self.header_items)
+
     @classmethod
     def for_user(cls, user):
         """Return the user's single cart.
@@ -414,11 +446,25 @@ class Order(models.Model):
     courier = models.CharField(max_length=100, blank=True, null=True)
     tracking_number = models.CharField(max_length=100, blank=True, null=True)
     estimated_delivery = models.DateField(default=default_estimated_delivery, null=True, blank=True)
+    # Stock is taken when the order is placed (api/inventory.py); orders placed
+    # before that change take it when they move to Processing.
+    stock_reserved = models.BooleanField(default=False)
+    # One checkout form submission = one order, even if it is sent twice.
+    idempotency_key = models.CharField(max_length=64, unique=True, null=True, blank=True, editable=False)
+
+    class Meta:
+        # Order lists are filtered by customer and status and sorted by date.
+        indexes = [
+            models.Index(fields=['user', '-created_at'], name='order_user_new_idx'),
+            models.Index(fields=['status', '-created_at'], name='order_status_new_idx'),
+            models.Index(fields=['-created_at'], name='order_new_idx'),
+        ]
+
     def __str__(self):
         return f"Order #{self.id} - {self.status}"
-    
 
-   
+
+
 
     @property
     def progress(self):

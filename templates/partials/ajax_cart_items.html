@@ -1,9 +1,10 @@
+{% load product_images %}
 {% if cart.items %}
   <ul class="list-group list-group-flush">
     {% for item in cart.items %}
     <li class="list-group-item d-flex justify-content-between align-items-start">
       <div class="d-flex align-items-center">
-        <img loading="lazy" decoding="async" src="{{ item.product.image.url }}" width="50" height="50" class="rounded me-2" alt="{{ item.product.name }}">
+        {% product_img item.product 160 width="50" height="50" class="rounded me-2" alt=item.product.name %}
         <div>
           <div class="fw-semibold">{{ item.product.name }}</div>
           <div class="text-muted small">{{ item.quantity }} × Rs. {{ item.price }}</div>

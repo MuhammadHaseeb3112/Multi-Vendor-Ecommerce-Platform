@@ -1,3 +1,4 @@
+{% load product_images %}
 {% load static %}
 
 <div class="card scroll-item border-0 shadow-sm rounded-4 position-relative product-card"
@@ -19,8 +20,7 @@
   </button>
 
   <a href="{% url 'product_detail' slug=product.slug %}">
-    <img loading="lazy" decoding="async" src="{{ product.image.url }}" class="card-img-top rounded-top-4" alt="{{ product.name }}"
-         style="height: 200px; object-fit: cover;">
+    {% product_img product 400 class="card-img-top rounded-top-4" alt=product.name style="height: 200px; object-fit: cover;" %}
   </a>
 
   <div class="card-body d-flex flex-column p-3">

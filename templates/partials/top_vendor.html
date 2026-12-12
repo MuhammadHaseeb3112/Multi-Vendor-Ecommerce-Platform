@@ -1,3 +1,4 @@
+{% load product_images %}
 {% load static %}
 <style>
 .vendor-card {
@@ -50,7 +51,7 @@
           <div class="row row-cols-2 g-2 mb-3">
             {% for product in vendor.products.all|slice:":4" %}
             <div class="col">
-              <img loading="lazy" decoding="async" src="{{ product.image.url }}" class="img-fluid product-img" alt="{{ product.name }}">
+              {% product_img product 400 class="img-fluid product-img" alt=product.name %}
             </div>
             {% endfor %}
           </div>
@@ -100,7 +101,7 @@
               <div class="row g-2">
                 {% for product in vendor.products.all|slice:":4" %}
                 <div class="col-3">
-                  <img loading="lazy" decoding="async" src="{{ product.image.url }}" class="img-fluid rounded" alt="{{ product.name }}">
+                  {% product_img product 400 class="img-fluid rounded" alt=product.name %}
                 </div>
                 {% endfor %}
               </div>

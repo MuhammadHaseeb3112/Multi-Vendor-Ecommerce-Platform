@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load product_images %}
 {% load static %}
 {% load math_filters %}
 
@@ -163,7 +164,7 @@
                     <td>{{ item.product.name }}</td>
                     <td>
                       {% if item.product.image %}
-                      <img src="{{ item.product.image.url }}" width="60" class="rounded" alt="{{ item.product.name }}">
+                      {% product_img item.product 160 width="60" class="rounded" alt=item.product.name %}
                       {% else %}
                       <span class="text-muted">No Image</span>
                       {% endif %}

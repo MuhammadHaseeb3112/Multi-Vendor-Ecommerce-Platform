@@ -625,6 +625,7 @@ class SecurityHeaderTests(BaseTestCase):
             self.assertIn(f'nonce="{nonce}"', attrs)
         # No inline event handlers anywhere in the templates.
         import pathlib
+
         from django.conf import settings as dj
         handler = re.compile(r'\son[a-z]+="')
         for path in pathlib.Path(dj.BASE_DIR, "templates").rglob("*.html"):
@@ -680,7 +681,7 @@ class HealthTests(TestCase):
     def test_health(self):
         resp = self.client.get("/health/")
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"status": "ok", "database": "ok"})
+        self.assertEqual(resp.json(), {"status": "ok", "database": "ok", "cache": "ok", "cache_backend": "database"})
         self.assertIn("no-cache", resp["Cache-Control"])
 
 
@@ -690,7 +691,9 @@ class DjangoAdminAccessTests(TestCase):
 
     def reload_urls(self):
         import importlib
+
         from django.urls import clear_url_caches
+
         import MarketHub.urls
         importlib.reload(MarketHub.urls)
         clear_url_caches()
@@ -700,6 +703,7 @@ class DjangoAdminAccessTests(TestCase):
 
     def test_path_from_environment(self):
         from unittest import mock
+
         from api.admin_access import admin_path
         with self.settings(DEMO_MODE=True):
             with mock.patch.dict(os.environ, {"ADMIN_URL": ""}):
@@ -725,6 +729,7 @@ class DjangoAdminAccessTests(TestCase):
 
     def test_admin_login_is_throttled(self):
         from unittest import mock
+
         from django.core.cache import cache
         cache.clear()
         User.objects.create_superuser("owner", "owner@example.com", "pass12345")
@@ -745,3 +750,365 @@ class DjangoAdminAccessTests(TestCase):
         self.assertTrue(owner.is_superuser)
         self.assertTrue(owner.check_password("pass12345"))
         self.assertTrue(User.objects.filter(username="demo_admin").exists())
+
+
+# ---------------------------------------------------------------------------
+# Hardening pass: isolation, roles, checkout integrity, caching, pagination,
+# search, images, structured data, observability.
+# ---------------------------------------------------------------------------
+from django.core.cache import cache  # noqa: E402
+from django.db import connection  # noqa: E402
+from django.test.utils import CaptureQueriesContext  # noqa: E402
+
+from .models import ProductColorVariant, ProductSizeVariant, Withdrawal  # noqa: E402
+
+
+class VendorIsolationTests(BaseTestCase):
+    """A vendor never sees or changes another vendor's products, orders,
+    variants or earnings."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.color = ProductColorVariant.objects.create(product=cls.product, color_name="Red", price=0, image=image())
+        cls.size = ProductSizeVariant.objects.create(product=cls.product, size_label="L", price=0, image=image())
+        cls.order.status = "Delivered"
+        cls.order.save()
+        Withdrawal.objects.create(vendor=cls.vendor, amount=Decimal("50.00"))
+
+    def setUp(self):
+        self.client.force_login(self.other_vendor_user)  # vendor2 tries vendor1's things
+
+    def test_cannot_open_or_edit_products_and_variants(self):
+        p, c, s = self.product.pk, self.color.pk, self.size.pk
+        for name, args in (
+            ("edit_product", [p]), ("update_product_stock", [p]), ("manage_variants", [p]),
+            ("add_color_variant", [p]), ("add_size_variant", [p]),
+            ("edit_color_variant", [p, c]), ("edit_size_variant", [p, s]),
+        ):
+            with self.subTest(page=name):
+                self.assertEqual(self.client.get(reverse(name, args=args)).status_code, 404)
+                self.assertEqual(self.client.post(reverse(name, args=args), {"name": "Hacked", "stock": 0}).status_code, 404)
+        for name, args in (("delete_product", [p]), ("delete_color_variant", [p, c]), ("delete_size_variant", [p, s])):
+            with self.subTest(page=name):
+                self.assertEqual(self.client.post(reverse(name, args=args)).status_code, 404)
+        self.product.refresh_from_db()
+        self.assertEqual((self.product.name, self.product.stock), ("Test Product", 5))
+        self.assertTrue(ProductColorVariant.objects.filter(pk=c).exists())
+        self.assertTrue(ProductSizeVariant.objects.filter(pk=s).exists())
+
+    def test_product_list_shows_only_own_products(self):
+        Product.objects.create(name="Vendor2 Item", category=self.category, short_details="s", description="d",
+                               base_price=Decimal("5.00"), stock=1, image=image(), vendor=self.other_vendor)
+        html = self.client.get(reverse("product_dashboard")).content.decode()
+        self.assertIn("Vendor2 Item", html)
+        self.assertNotIn("Test Product", html)
+
+    def test_orders_are_not_visible(self):
+        self.assertEqual(self.client.get(reverse("vendor_order_detail", args=[self.order.id])).status_code, 404)
+        resp = self.client.post(reverse("vendor_order_detail", args=[self.order.id]), {"action": "mark_shipped"})
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual([o.id for o in self.client.get(reverse("vendor_manage_orders")).context["vendor_orders"]], [])
+
+    def test_earnings_count_only_own_sales(self):
+        resp = self.client.get(reverse("vendor_earnings"))
+        self.assertEqual(resp.context["vendor"].total_earnings, 0)
+        self.assertEqual(list(resp.context["withdrawals"]), [])
+        # vendor1 sees its own delivered sale (2 x 100) and its withdrawal
+        self.client.force_login(self.vendor_user)
+        resp = self.client.get(reverse("vendor_earnings"))
+        self.assertEqual(resp.context["vendor"].total_earnings, Decimal("200.00"))
+        self.assertEqual(len(list(resp.context["withdrawals"])), 1)
+
+    def test_dashboard_counts_only_own_data(self):
+        resp = self.client.get(reverse("vendor_dashboard"))
+        self.assertEqual((resp.context["total_products"], resp.context["total_orders"]), (0, 0))
+
+
+class RolePermissionTests(BaseTestCase):
+    """Each area is closed to the roles that don't own it."""
+
+    ADMIN_PAGES = ["admin_dashboard", "admin_product_list", "admin_manage_orders", "admin_coupon_list",
+                   "admin_vendor_withdrawals", "vendor_list", "customer_list", "admin_payment_history",
+                   "vendor_withdrawal_preferences"]
+    VENDOR_PAGES = ["vendor_dashboard", "product_dashboard", "vendor_manage_orders", "vendor_earnings",
+                    "vendor_payment_details", "add_product"]
+    CUSTOMER_PAGES = ["customer_dashboard", "my_orders", "order_history", "payment_history", "checkout"]
+
+    def assert_closed(self, names):
+        for name in names:
+            with self.subTest(page=name):
+                resp = self.client.get(reverse(name))
+                self.assertIn(resp.status_code, (302, 403, 404), f"{name} answered {resp.status_code}")
+                if resp.status_code == 302:
+                    self.assertNotEqual(resp["Location"], reverse(name))
+
+    def test_guest_is_sent_to_login_everywhere(self):
+        for name in self.ADMIN_PAGES + self.VENDOR_PAGES + self.CUSTOMER_PAGES:
+            with self.subTest(page=name):
+                resp = self.client.get(reverse(name))
+                self.assertEqual(resp.status_code, 302)
+                self.assertIn("login", resp["Location"])
+
+    def test_customer_cannot_open_admin_or_vendor_pages(self):
+        self.client.force_login(self.customer)
+        self.assert_closed(self.ADMIN_PAGES + self.VENDOR_PAGES)
+
+    def test_vendor_cannot_open_admin_pages(self):
+        self.client.force_login(self.vendor_user)
+        self.assert_closed(self.ADMIN_PAGES)
+
+    def test_staff_without_superuser_cannot_open_admin_panel(self):
+        staff = User.objects.create_user("staffonly", "s@example.com", "pass12345", is_staff=True)
+        self.client.force_login(staff)
+        self.assert_closed(["admin_dashboard", "admin_product_list", "admin_manage_orders", "customer_list"])
+
+    def test_superuser_opens_admin_pages(self):
+        admin = User.objects.create_superuser("boss", "b@example.com", "pass12345")
+        self.client.force_login(admin)
+        for name in self.ADMIN_PAGES:
+            with self.subTest(page=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+
+    def test_customer_cannot_change_admin_data(self):
+        self.client.force_login(self.customer)
+        resp = self.client.post(reverse("toggle_product_availability", args=[self.product.pk]))
+        self.assertIn(resp.status_code, (302, 403, 404))
+        self.product.refresh_from_db()
+        self.assertTrue(self.product.is_available)
+        resp = self.client.post(reverse("admin_order_detail", args=[self.order.pk]), {"action": "cancel_order"})
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, "Pending")
+
+
+class CheckoutIntegrityTests(BaseTestCase):
+    FORM = {"full_name": "Alice", "email": "alice@example.com", "phone": "03001234567",
+            "address": "Street 1", "city": "Lahore", "zip_code": "54000",
+            "card_number": "4111111111111111", "expiry": "12/39", "cvv": "123"}
+
+    def fill_cart(self, user, quantity):
+        cart = Cart.for_user(user)
+        cart.items.all().delete()
+        cart.items.create(product=self.product, quantity=quantity)
+        return cart
+
+    def checkout(self, user, key="k-" + "1" * 30):
+        self.client.force_login(user)
+        return self.client.post(reverse("checkout"), dict(self.FORM, idempotency_key=key))
+
+    def test_checkout_page_renders_with_items(self):
+        self.fill_cart(self.customer, 2)
+        self.client.force_login(self.customer)
+        resp = self.client.get(reverse("checkout"))
+        self.assertContains(resp, 'name="idempotency_key"')
+        self.assertContains(resp, "2 × PKR 100")  # uses the |div filter
+
+    def test_stock_is_taken_at_checkout(self):
+        self.fill_cart(self.customer, 2)
+        resp = self.checkout(self.customer)
+        order = Order.objects.filter(user=self.customer).latest("id")
+        self.assertRedirects(resp, reverse("order_confirmation", args=[order.id]), fetch_redirect_response=False)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 3)
+        self.assertTrue(order.stock_reserved)
+        self.assertEqual(Payment.objects.filter(order=order).count(), 1)
+        self.assertFalse(Cart.for_user(self.customer).items.exists())
+
+    def test_cannot_oversell(self):
+        bob = User.objects.create_user("bob", "bob@example.com", "pass12345")
+        self.fill_cart(self.customer, 4)
+        self.fill_cart(bob, 4)
+        self.checkout(self.customer, "a" * 32)
+        resp = self.checkout(bob, "b" * 32)  # only 1 left
+        self.assertRedirects(resp, reverse("cart_view"), fetch_redirect_response=False)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 1)
+        self.assertFalse(Order.objects.filter(user=bob).exists())
+        self.assertTrue(Cart.for_user(bob).items.exists())  # bob's cart is kept
+
+    def test_same_form_twice_makes_one_order(self):
+        self.fill_cart(self.customer, 1)
+        before = Order.objects.count()
+        first = self.checkout(self.customer, "same-key-" + "x" * 20)
+        self.fill_cart(self.customer, 1)  # even if the cart has items again
+        second = self.checkout(self.customer, "same-key-" + "x" * 20)
+        self.assertEqual(Order.objects.count(), before + 1)
+        self.assertEqual(first["Location"], second["Location"])
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 4)
+
+    def test_processing_does_not_take_stock_twice_and_cancel_returns_it(self):
+        self.fill_cart(self.customer, 2)
+        self.checkout(self.customer)
+        order = Order.objects.filter(user=self.customer).latest("id")
+        self.client.force_login(self.vendor_user)
+        self.client.post(reverse("vendor_order_detail", args=[order.id]), {"action": "mark_processing"})
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 3)  # taken once, at checkout
+        admin = User.objects.create_superuser("boss", "b@example.com", "pass12345")
+        self.client.force_login(admin)
+        self.client.post(reverse("admin_order_detail", args=[order.id]), {"action": "cancel_order"})
+        self.product.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual((order.status, self.product.stock), ("Cancelled", 5))
+
+    def test_old_order_takes_stock_when_processed(self):
+        self.client.force_login(self.vendor_user)
+        self.client.post(reverse("vendor_order_detail", args=[self.order.id]), {"action": "mark_processing"})
+        self.product.refresh_from_db()
+        self.order.refresh_from_db()
+        self.assertEqual((self.order.status, self.product.stock, self.order.stock_reserved), ("Processing", 3, True))
+
+
+class CachingTests(BaseTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_home_is_cached_and_refreshed_on_product_change(self):
+        self.client.get("/")
+        with CaptureQueriesContext(connection) as warm:
+            self.client.get("/")
+        self.assertLess(len(warm), 8)
+        Product.objects.create(name="Brand New Gadget", category=self.category, short_details="s", description="d",
+                               base_price=Decimal("9.00"), stock=1, image=image(), is_available=True, vendor=self.vendor)
+        self.assertContains(self.client.get("/"), "Brand New Gadget")
+
+    def test_admin_dashboard_refreshes_after_new_order(self):
+        admin = User.objects.create_superuser("boss", "b@example.com", "pass12345")
+        self.client.force_login(admin)
+        self.assertEqual(self.client.get(reverse("admin_dashboard")).context["pending_orders"], 1)
+        Order.objects.create(user=self.customer, full_name="A", email="a@example.com", phone="1", address="x",
+                             city="y", zip_code="1", total_amount=1, status="Pending")
+        self.assertEqual(self.client.get(reverse("admin_dashboard")).context["pending_orders"], 2)
+
+    def test_guest_browsing_creates_no_session_or_cart(self):
+        from django.contrib.sessions.models import Session
+        sessions, carts = Session.objects.count(), Cart.objects.count()
+        for url in ("/", "/shop/", reverse("product_detail", args=[self.product.slug])):
+            self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual((Session.objects.count(), Cart.objects.count()), (sessions, carts))
+
+
+class PaginationAndQueryTests(BaseTestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        for i in range(30):
+            Product.objects.create(name=f"Bulk {i}", category=cls.category, short_details="s", description="d",
+                                   base_price=Decimal("1.00") + i, stock=1, image=image(), is_available=True,
+                                   vendor=cls.vendor)
+
+    def test_page_size_is_capped_at_100(self):
+        from django.test import RequestFactory
+
+        from .pagination import MAX_PAGE_SIZE, page_size
+        self.assertEqual(MAX_PAGE_SIZE, 100)
+        self.assertEqual(page_size(RequestFactory().get("/?page_size=5000"), 20), 100)
+        self.assertEqual(page_size(RequestFactory().get("/?page_size=abc"), 20), 20)
+        resp = self.client.get(reverse("shop"), {"page_size": 5})
+        self.assertEqual(len(resp.context["products"].object_list), 5)
+        self.assertEqual(resp.context["products"].paginator.num_pages, 7)
+
+    def test_list_pages_run_a_fixed_number_of_queries(self):
+        """N+1 guard: adding rows must not add queries."""
+        pages = [reverse("shop"), reverse("category_products", args=[self.category.slug]),
+                 reverse("vendor_detail", args=[self.vendor.vendor_slug]), reverse("product_list")]
+        for url in pages:
+            with self.subTest(url=url):
+                self.client.get(url)
+                with CaptureQueriesContext(connection) as few:
+                    self.client.get(url, {"page_size": 5})
+                with CaptureQueriesContext(connection) as many:
+                    self.client.get(url, {"page_size": 30})
+                self.assertEqual(len(few), len(many))
+
+    def test_search(self):
+        resp = self.client.get(reverse("shop"), {"q": "Bulk 1"})
+        names = {p.name for p in resp.context["products"]}
+        self.assertIn("Bulk 1", names)
+        self.assertNotIn("Test Product", names)
+
+
+class ImageAndStructuredDataTests(BaseTestCase):
+    def test_thumbnails_are_made_on_upload(self):
+        from django.core.files.storage import default_storage
+
+        from .images import THUMB_WIDTHS, thumb_name
+        self.product.refresh_from_db()
+        self.assertTrue(self.product.image_hash)
+        for width in THUMB_WIDTHS:
+            self.assertTrue(default_storage.exists(thumb_name(self.product.image_hash, width)))
+
+    def test_cards_use_webp_with_size_and_lazy_loading(self):
+        html = self.client.get(reverse("shop")).content.decode()
+        self.assertIn(".webp", html)
+        self.assertIn('loading="lazy"', html)
+        self.assertIn('width="1" height="1"', html)  # the 1x1 test image
+
+    def test_product_json_ld(self):
+        import json
+        import re
+        html = self.client.get(reverse("product_detail", args=[self.product.slug])).content.decode()
+        block = re.search(r'<script type="application/ld\+json" nonce="[^"]+">(.*?)</script>', html, re.S)
+        data = json.loads(block.group(1))
+        self.assertEqual(data["@type"], "Product")
+        self.assertEqual(data["offers"]["price"], "100.00")
+        self.assertEqual(data["offers"]["priceCurrency"], "PKR")
+        self.assertEqual(data["offers"]["availability"], "https://schema.org/InStock")
+
+
+class ObservabilityTests(BaseTestCase):
+    def test_request_id_header(self):
+        resp = self.client.get("/health/")
+        self.assertRegex(resp["X-Request-ID"], r"^[0-9a-f]{32}$")
+        resp = self.client.get("/health/", HTTP_X_REQUEST_ID="trace-12345678")
+        self.assertEqual(resp["X-Request-ID"], "trace-12345678")
+        resp = self.client.get("/health/", HTTP_X_REQUEST_ID="bad id <script>")
+        self.assertNotEqual(resp["X-Request-ID"], "bad id <script>")
+
+    def test_json_log_line(self):
+        import json
+        import logging
+
+        from .observability import JSONFormatter, RequestIDFilter, request_id_var
+        token = request_id_var.set("abc123")
+        try:
+            record = logging.makeLogRecord({"name": "x", "levelname": "INFO", "msg": "hello %s", "args": ("you",),
+                                            "path": "/shop/"})
+            RequestIDFilter().filter(record)
+            line = json.loads(JSONFormatter().format(record))
+        finally:
+            request_id_var.reset(token)
+        self.assertEqual((line["message"], line["request_id"], line["path"]), ("hello you", "abc123", "/shop/"))
+
+    def test_health_reports_cache_failure(self):
+        from unittest import mock
+        with mock.patch("api.seo.cache.get", return_value=None):
+            resp = self.client.get("/health/")
+        self.assertEqual(resp.status_code, 503)
+        self.assertEqual(resp.json()["cache"], "unavailable")
+
+
+class PostgresSearchTests(BaseTestCase):
+    """Full-text search (PostgreSQL only; CI runs on PostgreSQL)."""
+
+    def setUp(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("PostgreSQL full-text search")
+
+    def test_stemmed_and_ranked(self):
+        Product.objects.create(name="Wireless Phone Charger", category=self.category, short_details="fast charging",
+                               description="d", base_price=Decimal("10.00"), stock=1, image=image(),
+                               is_available=True, vendor=self.vendor)
+        names = [p.name for p in self.client.get(reverse("shop"), {"q": "phones chargers"}).context["products"]]
+        self.assertEqual(names, ["Wireless Phone Charger"])
+
+    def test_query_uses_the_gin_index(self):
+        from django.contrib.postgres.search import SearchQuery
+
+        from .search import PRODUCT_VECTOR, SEARCH_CONFIG
+        with connection.cursor() as cursor:
+            cursor.execute("SET enable_seqscan = off")
+        qs = Product.objects.annotate(document=PRODUCT_VECTOR).filter(
+            document=SearchQuery("phone", search_type="websearch", config=SEARCH_CONFIG))
+        self.assertIn("product_search_gin", qs.explain())

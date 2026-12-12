@@ -27,6 +27,7 @@
                 <h4 class="mb-4 fw-semibold text-dark"><i class="fas fa-user me-2"></i> Billing Details</h4>
                 <form method="POST" novalidate id="checkout-form">
                     {% csrf_token %}
+                    <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
 
                     <div class="form-floating mb-3">
                         <input type="text" class="form-control" name="full_name" id="full_name" placeholder="Full Name"

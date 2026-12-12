@@ -17,6 +17,7 @@ from django.db.models import Q
 
 VISITOR_PREFIX = "visitor_"
 current_user_id = ContextVar("markethub_current_user_id", default=None)
+current_is_visitor = ContextVar("markethub_current_is_visitor", default=False)
 
 
 def active():
@@ -62,10 +63,13 @@ class SandboxMiddleware:
 
     def __call__(self, request):
         user = getattr(request, "user", None)
-        token = current_user_id.set(user.pk if user is not None and user.is_authenticated else None)
+        signed_in = user is not None and user.is_authenticated
+        token = current_user_id.set(user.pk if signed_in else None)
+        visitor_token = current_is_visitor.set(signed_in and user.get_username().startswith(VISITOR_PREFIX))
         try:
             return self.get_response(request)
         finally:
+            current_is_visitor.reset(visitor_token)
             current_user_id.reset(token)
 
 

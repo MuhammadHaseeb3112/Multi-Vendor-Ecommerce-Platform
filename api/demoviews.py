@@ -19,8 +19,15 @@ from django.shortcuts import redirect
 from django.views.decorators.http import require_POST
 
 from .models import (
-    Cart, Order, OrderItem, Payment, Product, ProductColorVariant, ProductSizeVariant,
-    Vendor, Withdrawal,
+    Cart,
+    Order,
+    OrderItem,
+    Payment,
+    Product,
+    ProductColorVariant,
+    ProductSizeVariant,
+    Vendor,
+    Withdrawal,
 )
 from .ratelimit import client_ip
 from .sandbox import VISITOR_PREFIX

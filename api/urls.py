@@ -93,7 +93,7 @@ urlpatterns = [
     path('checkout/', checkoutviews.checkout_view, name='checkout'),
     path('order/confirmation/<int:order_id>/', checkoutviews.order_confirmation, name='order_confirmation'),
 
-  
+
     # -------------------- Static Pages --------------------
     path('', views.home, name='home'),
     path('shop/', shopviews.shop_view, name='shop'),

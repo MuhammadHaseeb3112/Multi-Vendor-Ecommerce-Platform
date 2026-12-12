@@ -208,6 +208,7 @@
           </tbody>
         </table>
       </div>
+{% include 'includes/pagination.html' with page_obj=payments %}
       {% else %}
       <div class="alert alert-info">You haven’t made any payments yet.</div>
       {% endif %}

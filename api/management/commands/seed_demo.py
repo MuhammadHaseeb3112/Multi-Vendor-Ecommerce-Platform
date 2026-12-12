@@ -23,8 +23,17 @@ from django.db import transaction
 from django.utils import timezone
 
 from api.models import (
-    Category, Coupon, Order, OrderItem, Payment, Product, ProductColorVariant,
-    ProductSizeVariant, Review, Vendor, Withdrawal,
+    Category,
+    Coupon,
+    Order,
+    OrderItem,
+    Payment,
+    Product,
+    ProductColorVariant,
+    ProductSizeVariant,
+    Review,
+    Vendor,
+    Withdrawal,
 )
 
 User = get_user_model()

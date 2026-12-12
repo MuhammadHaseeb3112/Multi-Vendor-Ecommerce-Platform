@@ -16,7 +16,7 @@ def cart_view(request):
     context = {
         'cart': cart,
         'items': items,
-        'subtotal': f"{subtotal:,.2f}",  
+        'subtotal': f"{subtotal:,.2f}",
         'total': f"{cart.total:,.2f}",
     }
     return render(request, 'purchase/cart.html', context)
