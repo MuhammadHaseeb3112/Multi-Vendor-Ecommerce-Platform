@@ -36,12 +36,26 @@
     font-weight: 600;
     color: #198754;
   }
+
+  /* Phones: two products per row, so a smaller image and stacked price/button. */
+  @media (max-width: 575.98px) {
+    .shop-card .card-img-top { height: 150px; }
+    .shop-card .card-body { padding: .75rem; }
+    .shop-card .card-body > .d-flex { flex-direction: column; align-items: stretch !important; gap: .5rem; }
+    .shop-card h6 { font-size: .9rem; }
+  }
 </style>
 
 <div class="container py-5">
   <div class="row">
     <!-- Sidebar -->
     <aside class="col-lg-3 mb-4">
+      <!-- Phones: filters fold away so the products show first. -->
+      <button class="btn btn-outline-dark w-100 d-lg-none d-flex justify-content-between align-items-center rounded-3" type="button"
+        data-bs-toggle="collapse" data-bs-target="#shopFilters" aria-expanded="false" aria-controls="shopFilters">
+        <span><i class="bi bi-funnel-fill me-2"></i>Filters &amp; Sort</span><i class="bi bi-chevron-down"></i>
+      </button>
+      <div class="collapse d-lg-block mt-3 mt-lg-0" id="shopFilters">
       <div class="filter-box">
         <h5 class="fw-bold mb-4"><i class="bi bi-funnel-fill me-2"></i>Filters</h5>
 
@@ -78,19 +92,20 @@
           </div>
         </form>
       </div>
+      </div>
     </aside>
 
     <!-- Product Grid -->
     <section class="col-lg-9">
-      <div class="row g-4">
+      <div class="row g-3 g-md-4">
         {% if products %}
           {% for product in products %}
-            <div class="col-md-6 col-lg-4">
-              <div class="card card-hover h-100 border-0 shadow-sm rounded-4">
+            <div class="col-6 col-md-6 col-lg-4">
+              <div class="card card-hover shop-card h-100 border-0 shadow-sm rounded-4">
                 <img loading="lazy" decoding="async" src="{{ product.image.url }}" class="card-img-top" alt="{{ product.name }}">
                 <div class="card-body">
                   <h6 class="fw-semibold mb-2">{{ product.name|truncatechars:30 }}</h6>
-                  <p class="text-muted-small mb-2">{{ product.short_details|truncatechars:60 }}</p>
+                  <p class="text-muted-small mb-2 d-none d-sm-block">{{ product.short_details|truncatechars:60 }}</p>
                   <div class="d-flex justify-content-between align-items-center">
                     <span class="price-tag">PKR {{ product.base_price|floatformat:0 }}</span>
                     <a href="{% url 'product_detail' product.slug %}" class="btn btn-outline-primary btn-sm rounded-pill">View Details</a>

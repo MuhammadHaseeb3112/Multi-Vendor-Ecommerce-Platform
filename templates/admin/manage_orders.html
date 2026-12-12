@@ -90,7 +90,7 @@
 
       <!-- Filters -->
       <form method="get" class="d-flex flex-wrap gap-2 mb-4">
-        <input type="text" name="q" value="{{ query }}" class="form-control" placeholder="Search by name or email"
+        <input type="text" name="q" value="{{ query|default_if_none:'' }}" class="form-control" placeholder="Search by name or email"
           style="max-width: 250px;">
         <select name="status" class="form-select" style="max-width: 200px;">
           <option value="">All Statuses</option>

@@ -1,10 +1,12 @@
+{% load static %}
 <!DOCTYPE html>
 <html lang="en">
 
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>View Order Receipt</title>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="{% static 'vendor/bootstrap/bootstrap.min.css' %}" rel="stylesheet">
   <style>
     body {
       background-color: #f8f9fa;
@@ -12,7 +14,8 @@
 
     .receipt-form {
       max-width: 400px;
-      margin: 100px auto;
+      margin: 60px auto;
+      width: calc(100% - 32px);
       padding: 30px;
       background: white;
       border-radius: 10px;
@@ -34,7 +37,7 @@
         <label for="orderID" class="form-label">Enter Order ID</label>
         <input type="number" class="form-control" id="orderID" required placeholder="e.g. 1024">
       </div>
-      <button type="submit" class="btn btn-primary w-100" style="background-color:#BB2D3B; color:#fff:">View
+      <button type="submit" class="btn btn-primary w-100" style="background-color:#BB2D3B; border-color:#BB2D3B; color:#fff;">View
         Receipt</button>
     </form>
     <hr>

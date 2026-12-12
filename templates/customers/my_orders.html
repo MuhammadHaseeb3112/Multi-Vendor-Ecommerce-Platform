@@ -194,6 +194,7 @@
               </span>
             </div>
 
+            <div class="table-responsive">
             <table class="table table-bordered table-striped">
               <tbody>
                 <tr>
@@ -229,8 +230,10 @@
                 </tr>
               </tbody>
             </table>
+            </div>
 
             <h6 class="mt-4"><i class="bi bi-box-seam"></i> Items Ordered:</h6>
+            <div class="table-responsive">
             <table class="table table-sm table-hover">
               <thead class="table-light">
                 <tr>
@@ -253,6 +256,7 @@
                 {% endfor %}
               </tbody>
             </table>
+            </div>
 
             {% if order.status == 'Delivered' %}
             <div class="text-end mt-3">

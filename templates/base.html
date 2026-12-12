@@ -74,8 +74,13 @@
       color: #BB2D3B;
     }
 
-    .navbar-brand img {
-      height: 44px;
+    .navbar-brand .site-logo {
+      height: 100px;
+      width: auto;
+    }
+
+    .header-search-cat {
+      max-width: 160px;
     }
 
     .navbar-nav .nav-link {
@@ -224,6 +229,34 @@
     footer * {
       color: white !important;
     }
+
+    /* ---------- Phones and tablets (below Bootstrap's lg, 992px) ---------- */
+    @media (max-width: 991.98px) {
+      /* Compact sticky header: menu button, logo and icons on one row,
+         full-width search under them. */
+      /* The logo image has a lot of empty space around it: draw it larger
+         and let it overlap the row's padding so the row stays short. */
+      .navbar-brand .site-logo { height: 72px; margin: -12px 0 -12px -6px; }
+      .site-header { padding-top: .4rem; padding-bottom: .5rem; }
+      .header-search { order: 3; flex-basis: 100%; margin-top: .5rem; }
+      .header-search-cat { max-width: 115px; font-size: .9rem; }
+      .header-search input[type="search"] { min-width: 0; }
+
+      /* Dashboard sidebars: small profile block, links behind "Menu". */
+      .sidebar { padding: 16px !important; min-height: 0 !important; }
+      .sidebar .user-img { width: 56px !important; height: 56px !important; margin-bottom: 6px !important; }
+      .sidebar .text-center p { display: none; }
+      .sidebar .text-center h5 { margin: 0 0 .25rem; font-size: 1rem; }
+      .sidebar hr { margin: .5rem 0; }
+      .sidebar .dash-nav-title { display: none; }
+
+      /* Smaller floating buttons so they cover less of the page. */
+      .left-buttons { bottom: 14px; left: 14px; gap: 10px; }
+      .left-buttons a, .left-buttons button { width: 44px; height: 44px; font-size: 18px; }
+    }
+
+    /* Wide tables scroll inside their box instead of stretching the page. */
+    .table-responsive { -webkit-overflow-scrolling: touch; }
   </style>
 </head>
 

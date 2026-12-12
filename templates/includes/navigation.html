@@ -1,10 +1,12 @@
 {% load static %}
 
-<nav class="navbar navbar-expand-lg bg-white border-bottom">
-  <div class="container-fluid px-4">
+<nav class="navbar navbar-expand-lg bg-white border-bottom py-0 py-lg-2" aria-label="Main">
+  <div class="container-fluid px-3 px-lg-4">
+    <!-- Collapsed behind the menu button in includes/header.html below 992px -->
+    <div class="collapse navbar-collapse" id="mainNav">
 
     <!-- Left: Main navigation -->
-    <ul class="navbar-nav me-auto mb-2 mb-lg-0 d-flex align-items-center">
+    <ul class="navbar-nav me-auto mb-0 mt-2 mt-lg-0 align-items-lg-center">
       <li class="nav-item">
         <a class="nav-link {% if request.resolver_match.url_name == 'home' %} active text-dark text-danger border-bottom border-2 border-danger {% endif %}" href="{% url 'home' %}">Home</a>
       </li>
@@ -29,7 +31,6 @@
         <li><a class="dropdown-item" href="{% url 'vendor_manage_orders' %}"><i class="fas fa-shopping-cart me-2"></i>Customer Orders</a></li>
         <li><a class="dropdown-item" href="{% url 'vendor_earnings' %}"><i class="fas fa-wallet me-2"></i>Earnings</a></li>
         <li><a class="dropdown-item" href="{% url 'payment_history' %}"><i class="fas fa-credit-card me-2"></i>Payments</a></li>
-        <li>
         </ul>
       </li>
       <li class="nav-item">
@@ -38,7 +39,7 @@
     </ul>
 
     <!-- Right: Utility links -->
-    <ul class="navbar-nav d-flex align-items-center gap-3">
+    <ul class="navbar-nav align-items-lg-center gap-lg-3 mb-2 mb-lg-0">
       <li class="nav-item d-flex align-items-center">
         <i class="fas fa-map-marker-alt me-1 text-dark"></i>
         <a class="nav-link {% if request.resolver_match.url_name == 'track_order' %}active text-dark text-danger border-bottom border-2 border-danger {% endif %}" href="{% url 'track_order' %}">Track Order</a>
@@ -47,8 +48,7 @@
         <i class="fas fa-question-circle me-1 text-dark"></i>
         <a class="nav-link {% if request.resolver_match.url_name == 'contact' %}active text-dark text-danger border-bottom border-2 border-danger {% endif %}" href="{% url 'contact' %}">Help Center</a>
       </li>
-      
-      
     </ul>
+    </div>
   </div>
 </nav>
