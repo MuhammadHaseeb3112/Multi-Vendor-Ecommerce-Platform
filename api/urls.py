@@ -1,3 +1,4 @@
+from django.contrib.sitemaps.views import sitemap
 from django.urls import path
 
 from . import (
@@ -11,6 +12,7 @@ from . import (
     paymentviews,
     productsviews,
     receipt,
+    seo,
     shopviews,
     userdashviews,
     vendashviews,
@@ -28,6 +30,11 @@ from .productsviews import (
 )
 
 urlpatterns = [
+    # -------------------- SEO and monitoring --------------------
+    path('robots.txt', seo.robots_txt, name='robots_txt'),
+    path('sitemap.xml', sitemap, {'sitemaps': seo.SITEMAPS}, name='sitemap'),
+    path('health/', seo.health, name='health'),
+
     # -------------------- Authentication --------------------
     path('login/', authviews.login_view, name='login'),
     path('demo/customer/', demoviews.demo_customer_login, name='demo_customer_login'),
@@ -120,12 +127,8 @@ urlpatterns = [
     path('profile/change-password/', CustomPasswordChangeView.as_view(), name='change_password'),
 
     # -------------------- Password Reset --------------------
-    path('password-reset/', authviews.PasswordResetView.as_view(
-        template_name='auth/password_reset.html',
-        email_template_name='emails/password_reset_email.html',
-        subject_template_name='emails/password_reset_subject.txt',
-        success_url='/password-reset/done/'
-    ), name='password_reset'),
+    # Same templates as before, plus per-visitor and per-address limits.
+    path('password-reset/', authviews.CustomPasswordResetView.as_view(), name='password_reset'),
 
     path('password-reset/done/', authviews.PasswordResetDoneView.as_view(
         template_name='auth/password_reset_done.html'

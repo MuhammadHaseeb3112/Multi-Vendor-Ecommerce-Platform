@@ -1,7 +1,8 @@
 from django.db.models import Q
+from django.http import Http404
 from django.shortcuts import render
 
-from .models import Product, categories_with_products
+from .models import Category, Product, categories_with_products
 
 
 def _category_id(value):
@@ -15,7 +16,12 @@ def _category_id(value):
 def shop_view(request):
     products = Product.objects.filter(is_available=True).select_related('category')
     categories = categories_with_products()
-    selected_category = _category_id(request.GET.get('category'))
+    raw_category = (request.GET.get('category') or '').strip()
+    selected_category = _category_id(raw_category)
+    # A ?category= that is not a number, or names no category, is a bad link:
+    # answer 404 instead of an empty 200 page (search engines would index it).
+    if raw_category and (selected_category is None or not Category.objects.filter(id=selected_category).exists()):
+        raise Http404("No such category")
     search_query = (request.GET.get('q') or '').strip()
     sort_by = request.GET.get('sort')
 

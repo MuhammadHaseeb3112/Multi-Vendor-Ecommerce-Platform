@@ -1,8 +1,10 @@
-"""Simple login throttling (brute-force protection).
+"""Simple throttling (brute-force and spam protection).
 
 Failed logins are counted in the Django cache per IP + username and per IP.
-After too many failures the login form is locked for a while. The cache is a
-database cache by default, so the limit is shared by all Gunicorn workers.
+After too many failures the login form is locked for a while. Sign-ups and
+password-reset requests are counted with hit() per IP (and per email address
+for resets). The cache is a database cache by default, so the limits are
+shared by all Gunicorn workers.
 """
 from django.conf import settings
 from django.core.cache import cache
@@ -48,3 +50,22 @@ def register_failure(request, identifier):
 
 def reset(request, identifier):
     cache.delete(_keys(request, identifier)[0])
+
+
+def hit(request, scope, limit, window, identifier="", by_ip=True):
+    """Count one attempt at `scope` and return True when the attempts in the
+    last `window` seconds go over `limit`. Counted per visitor IP, per
+    `identifier` (e.g. an email address), or both; by_ip=False counts the
+    identifier across all IPs."""
+    ident = (identifier or "").strip().lower()
+    ip = client_ip(request) if by_ip else "*"
+    key = f"throttle:{scope}:{ip}:{ident}"
+    if cache.add(key, 1, window):
+        count = 1
+    else:
+        try:
+            count = cache.incr(key)
+        except ValueError:  # expired between add() and incr()
+            cache.set(key, 1, window)
+            count = 1
+    return count > limit

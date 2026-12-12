@@ -431,9 +431,11 @@ class ShopSearchTests(BaseTestCase):
         _, ids = self.shop(q="unlisted")
         self.assertEqual(ids, set())
 
-    def test_non_numeric_category_is_ignored(self):
-        resp, ids = self.shop(category="abc")
-        self.assertIsNone(resp.context["selected_category"])
+    def test_bad_category_is_404(self):
+        self.assertEqual(self.client.get(reverse("shop"), {"category": "abc"}).status_code, 404)
+        self.assertEqual(self.client.get(reverse("shop"), {"category": "999999"}).status_code, 404)
+        # "All Categories" in the header search sends an empty value: still the full list.
+        _, ids = self.shop(category="")
         self.assertEqual(ids, {self.product.pk, self.shirt.pk})
         self.assertEqual(self.client.get(reverse("search_products"), {"category": "abc"}).status_code, 200)
 
@@ -486,3 +488,143 @@ class HomePageQueryTests(BaseTestCase):
         after = self.count_home_queries()
         self.assertEqual(before, after)
         self.assertLess(after, 40)
+
+
+class ReceiptAccessTests(BaseTestCase):
+    """A receipt is shown only to the order's customer, a vendor with items in
+    the order, or staff. Everyone else gets 404 (no hint that the order exists)."""
+
+    def get(self, order_id=None):
+        return self.client.get(reverse("generate_receipt", args=[order_id or self.order.id]))
+
+    def test_guest_is_sent_to_login(self):
+        resp = self.get()
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn(reverse("login"), resp["Location"])
+
+    def test_customer_sees_own_receipt(self):
+        self.client.force_login(self.customer)
+        resp = self.get()
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Test Product")
+
+    def test_vendor_of_the_order_sees_it(self):
+        self.client.force_login(self.vendor_user)
+        self.assertEqual(self.get().status_code, 200)
+
+    def test_staff_sees_it(self):
+        staff = User.objects.create_user(username="staff1", email="staff1@example.com", password="pass12345", is_staff=True)
+        self.client.force_login(staff)
+        self.assertEqual(self.get().status_code, 200)
+
+    def test_everyone_else_gets_404(self):
+        bob = User.objects.create_user(username="bob", email="bob@example.com", password="pass12345")
+        for user in (bob, self.other_vendor_user):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                self.assertEqual(self.get().status_code, 404)
+
+    def test_unknown_order_is_404(self):
+        self.client.force_login(self.customer)
+        self.assertEqual(self.get(999999).status_code, 404)
+
+
+class ThrottleTests(BaseTestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_login_locks_per_ip_across_usernames(self):
+        for i in range(10):
+            self.client.post(reverse("login"), {"username": f"nobody{i}", "password": "wrong"})
+        resp = self.client.post(reverse("login"), {"username": "alice", "password": "pass12345"})
+        self.assertEqual(resp.status_code, 429)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    @override_settings(REGISTER_MAX_PER_IP_PER_HOUR=3)
+    def test_sign_ups_are_limited(self):
+        for name in ("register_customer", "register_vendor"):
+            from django.core.cache import cache
+            cache.clear()
+            with self.subTest(page=name):
+                for _ in range(3):
+                    self.assertNotEqual(self.client.post(reverse(name), {}).status_code, 429)
+                resp = self.client.post(reverse(name), {})
+                self.assertEqual(resp.status_code, 429)
+                self.assertContains(resp, "Too many sign-up attempts", status_code=429)
+
+    def test_password_reset_is_limited_per_address(self):
+        from django.core import mail
+        url = reverse("password_reset")
+        for _ in range(3):
+            self.assertEqual(self.client.post(url, {"email": "alice@example.com"}).status_code, 302)
+        resp = self.client.post(url, {"email": "alice@example.com"})
+        self.assertEqual(resp.status_code, 429)
+        self.assertContains(resp, "Too many password reset requests", status_code=429)
+        self.assertEqual(len(mail.outbox), 3)
+
+    def test_password_reset_is_limited_per_visitor(self):
+        url = reverse("password_reset")
+        for i in range(5):
+            self.client.post(url, {"email": f"x{i}@example.com"})
+        self.assertEqual(self.client.post(url, {"email": "y@example.com"}).status_code, 429)
+
+
+class SecurityHeaderTests(BaseTestCase):
+    def test_content_security_policy(self):
+        csp = self.client.get(reverse("home"))["Content-Security-Policy"]
+        for part in ("default-src 'self'", "object-src 'none'", "frame-ancestors 'none'",
+                     "form-action 'self'", "https://cdn.openwidget.com"):
+            self.assertIn(part, csp)
+
+    @override_settings(SECURE_HSTS_SECONDS=31536000, SECURE_HSTS_INCLUDE_SUBDOMAINS=True)
+    def test_hsts_on_https(self):
+        resp = self.client.get(reverse("home"), secure=True)
+        self.assertEqual(resp["Strict-Transport-Security"], "max-age=31536000; includeSubDomains")
+
+
+class SeoTests(BaseTestCase):
+    def test_robots_txt(self):
+        resp = self.client.get("/robots.txt")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp["Content-Type"], "text/plain; charset=utf-8")
+        body = resp.content.decode()
+        self.assertIn("Disallow: /admin-panel/", body)
+        self.assertIn("Disallow: /checkout/", body)
+        self.assertIn("Sitemap: http://testserver/sitemap.xml", body)
+
+    def test_sitemap_lists_products_categories_and_stores(self):
+        hidden = Product.objects.create(
+            name="Hidden Item", category=self.category, short_details="s", description="d",
+            base_price=Decimal("1.00"), stock=1, image=image(), is_available=False, vendor=self.vendor,
+        )
+        resp = self.client.get("/sitemap.xml")
+        self.assertEqual(resp.status_code, 200)
+        xml = resp.content.decode()
+        self.assertIn(reverse("product_detail", args=[self.product.slug]), xml)
+        self.assertNotIn(reverse("product_detail", args=[hidden.slug]), xml)
+        self.assertIn(reverse("category_products", args=[self.category.slug]), xml)
+        self.assertIn(reverse("vendor_detail", args=[self.vendor.vendor_slug]), xml)
+        # vendor2 sells nothing, so its store page is left out.
+        self.assertNotIn(reverse("vendor_detail", args=[self.other_vendor.vendor_slug]), xml)
+        self.assertIn("<loc>http://testserver/shop/</loc>", xml)
+
+    def test_home_title_and_open_graph(self):
+        html = self.client.get(reverse("home")).content.decode()
+        self.assertIn("<title>MarketHub | Shop Electronics, Fashion &amp; Home Products Online in Pakistan</title>", html)
+        self.assertIn('<meta property="og:type" content="website">', html)
+        self.assertIn('<link rel="canonical" href="http://testserver/">', html)
+
+    def test_product_open_graph(self):
+        html = self.client.get(reverse("product_detail", args=[self.product.slug])).content.decode()
+        self.assertIn('<meta property="og:type" content="product">', html)
+        self.assertIn('<meta property="og:title" content="Test Product | MarketHub">', html)
+        self.assertIn(f'<meta property="og:image" content="http://testserver{self.product.image.url}">', html)
+
+
+class HealthTests(TestCase):
+    def test_health(self):
+        resp = self.client.get("/health/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"status": "ok", "database": "ok"})
+        self.assertIn("no-cache", resp["Cache-Control"])

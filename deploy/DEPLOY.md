@@ -40,7 +40,7 @@ In the Caddyfile of the stack that owns ports 80/443:
 markethub.example.com {
 	encode zstd gzip
 	header {
-		Strict-Transport-Security "max-age=31536000"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		-Server
 	}
 	reverse_proxy markethub-web:8000

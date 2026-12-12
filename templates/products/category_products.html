@@ -1,6 +1,9 @@
 {% extends 'base.html' %}
 {% load static %}
 {% block title %}{{ category.name }} Products - MarketHub{% endblock %}
+{% block meta_description %}Shop {{ category.name }} products from independent stores on MarketHub, with secure checkout and order tracking.{% endblock %}
+{% block og_title %}{{ category.name }} | MarketHub{% endblock %}
+{% block og_description %}Shop {{ category.name }} products from independent stores on MarketHub.{% endblock %}
 
 {% block content %}
 <div class="container py-5">

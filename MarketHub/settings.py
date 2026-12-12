@@ -2,6 +2,7 @@ import os
 import sys
 from django.core.exceptions import ImproperlyConfigured
 from pathlib import Path
+from django.utils.csp import CSP
 from dotenv import load_dotenv
 
 # ==========================================================
@@ -34,6 +35,31 @@ if not DEBUG:
     SECURE_CONTENT_TYPE_NOSNIFF = True
     X_FRAME_OPTIONS = "DENY"
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    # HSTS: browsers use HTTPS only for this site and its subdomains for a
+    # year. Sent on HTTPS responses only. HSTS_SECONDS=0 turns it off.
+    SECURE_HSTS_SECONDS = int(os.getenv("HSTS_SECONDS", str(60 * 60 * 24 * 365)))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+
+# Content-Security-Policy (Django's built-in CSP middleware). Everything is
+# served from our own domain; the only third party is the OpenWidget chat
+# (script from cdn/api.openwidget.com, its window in an iframe).
+# 'unsafe-inline' is still needed for the inline <script>/<style> blocks and
+# onclick/onload attributes in the templates; the policy still blocks scripts,
+# frames, form posts and plugins from any other site, and framing of our pages.
+OPENWIDGET = "https://*.openwidget.com"
+SECURE_CSP = {
+    "default-src": [CSP.SELF],
+    "script-src": [CSP.SELF, CSP.UNSAFE_INLINE, "https://cdn.openwidget.com", "https://api.openwidget.com"],
+    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE],
+    "img-src": [CSP.SELF, "data:", OPENWIDGET],
+    "font-src": [CSP.SELF],
+    "connect-src": [CSP.SELF, OPENWIDGET, "wss://*.openwidget.com"],
+    "frame-src": ["https://cdn.openwidget.com"],
+    "object-src": [CSP.NONE],
+    "base-uri": [CSP.SELF],
+    "form-action": [CSP.SELF],
+    "frame-ancestors": [CSP.NONE],
+}
 
 
 # Application definition
@@ -46,6 +72,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'django.contrib.sitemaps',
     'api',
     'crispy_forms',
     'crispy_bootstrap5',
@@ -65,6 +92,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'django.middleware.csp.ContentSecurityPolicyMiddleware',
 ]
 MIDDLEWARE += [
     'api.middleware.MediaCacheMiddleware',
@@ -111,8 +139,12 @@ CACHES = {
 
 # Brute-force protection for the login form (see api/ratelimit.py)
 LOGIN_MAX_FAILURES = 5
-LOGIN_MAX_FAILURES_PER_IP = 20
+LOGIN_MAX_FAILURES_PER_IP = 10
 LOGIN_LOCKOUT_SECONDS = 15 * 60
+# Sign-ups (customer + vendor) and password-reset emails, per hour.
+REGISTER_MAX_PER_IP_PER_HOUR = 10
+PASSWORD_RESET_MAX_PER_IP_PER_HOUR = 5
+PASSWORD_RESET_MAX_PER_EMAIL_PER_HOUR = 3
 # Set True only when the app sits behind your own reverse proxy (Caddy/nginx).
 TRUSTED_PROXY = os.getenv("TRUSTED_PROXY", "False").lower() in ("1", "true", "yes")
 

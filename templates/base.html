@@ -9,6 +9,17 @@
   <meta name="description" content="{% block meta_description %}MarketHub is a multi-vendor marketplace: shop electronics, fashion and home products from independent stores, with secure checkout and order tracking.{% endblock %}">
   <meta name="theme-color" content="#BB2D3B">
 
+  <!-- Canonical URL and link previews (Open Graph / Twitter). Pages override
+       the og_* blocks; the defaults describe the marketplace. -->
+  <link rel="canonical" href="{{ request.scheme }}://{{ request.get_host }}{{ request.path }}">
+  <meta property="og:site_name" content="MarketHub">
+  <meta property="og:type" content="{% block og_type %}website{% endblock %}">
+  <meta property="og:title" content="{% block og_title %}MarketHub: Multi-Vendor Online Marketplace{% endblock %}">
+  <meta property="og:description" content="{% block og_description %}Shop electronics, fashion and home products from independent stores on MarketHub, with secure checkout and order tracking.{% endblock %}">
+  <meta property="og:url" content="{{ request.scheme }}://{{ request.get_host }}{{ request.path }}">
+  <meta property="og:image" content="{% block og_image %}{{ request.scheme }}://{{ request.get_host }}{% static 'images/home-banner.webp' %}{% endblock %}">
+  <meta name="twitter:card" content="summary_large_image">
+
   <!-- Favicon -->
   <link rel="shortcut icon" href="{% static 'images/new-favion.ico' %}" type="image/x-icon">
 

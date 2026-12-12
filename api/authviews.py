@@ -27,9 +27,21 @@ from .models import Cart, Category, Product
 
 User = get_user_model()
 
+def _too_many_signups(request):
+    """True when this visitor has posted the sign-up forms too often."""
+    return ratelimit.hit(request, "register", settings.REGISTER_MAX_PER_IP_PER_HOUR, 60 * 60)
+
+
+SIGNUP_LIMIT_MESSAGE = "Too many sign-up attempts from your network. Please try again in an hour."
+
+
 def register_customer(request):
     if request.user.is_authenticated:
         return redirect('home')
+
+    if request.method == 'POST' and _too_many_signups(request):
+        messages.error(request, SIGNUP_LIMIT_MESSAGE)
+        return render(request, 'auth/register_customer.html', {'user_form': UserForm(request.POST)}, status=429)
 
     if request.method == 'POST':
         user_form = UserForm(request.POST)
@@ -60,6 +72,13 @@ def register_customer(request):
 def register_vendor(request):
     if request.user.is_authenticated:
         return redirect('home')
+
+    if request.method == 'POST' and _too_many_signups(request):
+        messages.error(request, SIGNUP_LIMIT_MESSAGE)
+        return render(request, 'auth/register_vendor.html', {
+            'user_form': UserForm(request.POST),
+            'vendor_form': VendorForm(request.POST),
+        }, status=429)
 
     if request.method == 'POST':
         user_form = UserForm(request.POST)
@@ -276,6 +295,19 @@ class CustomPasswordResetView(PasswordResetView):
     email_template_name = 'emails/password_reset_email.html'
     subject_template_name = 'emails/password_reset_subject.txt'
     success_url = reverse_lazy('password_reset_done')
+
+    def post(self, request, *args, **kwargs):
+        # Each request can send an email, so limit them per visitor and per
+        # address (stops using the form to flood someone's inbox).
+        email = request.POST.get('email', '')
+        per_ip = ratelimit.hit(request, "password-reset", settings.PASSWORD_RESET_MAX_PER_IP_PER_HOUR, 60 * 60)
+        per_email = ratelimit.hit(request, "password-reset-email", settings.PASSWORD_RESET_MAX_PER_EMAIL_PER_HOUR,
+                                  60 * 60, identifier=email, by_ip=False)
+        if per_ip or per_email:
+            messages.error(request, "Too many password reset requests. Please try again in an hour.")
+            context = self.get_context_data(form=self.get_form())
+            return self.render_to_response(context, status=429)
+        return super().post(request, *args, **kwargs)
 
 
 class CustomPasswordResetDoneView(PasswordResetDoneView):

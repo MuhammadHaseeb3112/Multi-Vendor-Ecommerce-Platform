@@ -1,5 +1,9 @@
 {% extends "base.html" %}
 {% load static %}
+{% block title %}{{ vendor.business_name }} Store | MarketHub{% endblock %}
+{% block meta_description %}{% if vendor.business_description %}{{ vendor.business_description|truncatechars:155 }}{% else %}Shop products from {{ vendor.business_name }} on MarketHub.{% endif %}{% endblock %}
+{% block og_title %}{{ vendor.business_name }} | MarketHub{% endblock %}
+{% block og_description %}Shop products from {{ vendor.business_name }} on MarketHub.{% endblock %}
 
 {% block content %}
 <div class="container py-5">
