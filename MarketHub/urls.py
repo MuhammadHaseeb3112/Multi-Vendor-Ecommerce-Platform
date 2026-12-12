@@ -10,10 +10,14 @@ urlpatterns = [
     path('', include('api.urls')),
 ]
 
-# The public demo exposes a shared admin login, so Django's own admin site
-# (which could edit users and passwords) is switched off there.
-if not settings.DEMO_MODE:
-    urlpatterns.insert(0, path('admin/', admin.site.urls))
+# Django's own admin site lives at ADMIN_URL (see api/admin_access.py): "admin/"
+# by default, off in the public demo unless ADMIN_URL is set, and usable only
+# by the owner's superuser (never the shared demo logins).
+from api import admin_access  # noqa: E402
+
+admin_access.install()
+if admin_access.admin_path():
+    urlpatterns.insert(0, path(admin_access.admin_path(), admin.site.urls))
 
 # Uploaded media: served by Django in development, or when SERVE_MEDIA=True
 # (small single-container deployments without a separate web server).

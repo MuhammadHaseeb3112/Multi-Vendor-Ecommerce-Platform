@@ -56,12 +56,27 @@ class Command(BaseCommand):
         parser.add_argument("--reset", action="store_true", help="Delete ALL existing data first.")
         parser.add_argument("--force", action="store_true", help="Allow running when DEMO_MODE is off.")
 
+    def owner_superusers(self):
+        """Field values of superusers that are not demo accounts."""
+        from api.admin_access import DEMO_PREFIXES
+        fields = [f.attname for f in User._meta.concrete_fields if not f.primary_key]
+        return [
+            {name: getattr(user, name) for name in fields}
+            for user in User.objects.filter(is_superuser=True)
+            if not user.username.startswith(DEMO_PREFIXES)
+        ]
+
     def handle(self, *args, **opts):
         if not (settings.DEMO_MODE or opts["force"]):
             raise CommandError("DEMO_MODE is off. Use --force if you really want demo data here.")
 
         if opts["reset"]:
+            owners = self.owner_superusers()
             call_command("flush", interactive=False, verbosity=0)
+            # The owner's own superuser (used for the hidden Django admin,
+            # see api/admin_access.py) survives the nightly demo reset.
+            for values in owners:
+                User(**values).save()
         elif User.objects.exists() or Product.objects.exists():
             self.stdout.write("Database already has data; nothing to do (use --reset to reload).")
             return

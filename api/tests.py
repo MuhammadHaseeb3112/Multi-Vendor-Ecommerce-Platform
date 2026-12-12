@@ -1,3 +1,5 @@
+import io
+import os
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -628,3 +630,66 @@ class HealthTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"status": "ok", "database": "ok"})
         self.assertIn("no-cache", resp["Cache-Control"])
+
+
+class DjangoAdminAccessTests(TestCase):
+    """Django's own admin at ADMIN_URL: only the owner's superuser, never the
+    shared demo logins, and the path comes from the environment."""
+
+    def reload_urls(self):
+        import importlib
+        from django.urls import clear_url_caches
+        import MarketHub.urls
+        importlib.reload(MarketHub.urls)
+        clear_url_caches()
+
+    def tearDown(self):
+        self.reload_urls()
+
+    def test_path_from_environment(self):
+        from unittest import mock
+        from api.admin_access import admin_path
+        with self.settings(DEMO_MODE=True):
+            with mock.patch.dict(os.environ, {"ADMIN_URL": ""}):
+                self.assertIsNone(admin_path())
+            with mock.patch.dict(os.environ, {"ADMIN_URL": "/secret-door/"}):
+                self.assertEqual(admin_path(), "secret-door/")
+        with self.settings(DEMO_MODE=False), mock.patch.dict(os.environ, {"ADMIN_URL": ""}):
+            self.assertEqual(admin_path(), "admin/")
+
+    def test_only_owner_superuser_gets_in_during_demo(self):
+        from unittest import mock
+        owner = User.objects.create_superuser("owner", "owner@example.com", "pass12345")
+        demo_admin = User.objects.create_superuser("demo_admin", "da@example.com", "pass12345")
+        visitor = User.objects.create_superuser("visitor_ab12", "v@example.com", "pass12345")
+        staff = User.objects.create_user("staffer", "s@example.com", "pass12345", is_staff=True)
+        with self.settings(DEMO_MODE=True), mock.patch.dict(os.environ, {"ADMIN_URL": "secret-door"}):
+            self.reload_urls()
+            self.assertEqual(self.client.get("/admin/").status_code, 404)
+            for user, expected in ((owner, 200), (demo_admin, 302), (visitor, 302), (staff, 302)):
+                with self.subTest(user=user.username):
+                    self.client.force_login(user)
+                    self.assertEqual(self.client.get("/secret-door/").status_code, expected)
+
+    def test_admin_login_is_throttled(self):
+        from unittest import mock
+        from django.core.cache import cache
+        cache.clear()
+        User.objects.create_superuser("owner", "owner@example.com", "pass12345")
+        with self.settings(DEMO_MODE=True), mock.patch.dict(os.environ, {"ADMIN_URL": "secret-door"}):
+            self.reload_urls()
+            for _ in range(5):
+                self.client.post("/secret-door/login/", {"username": "owner", "password": "wrong"})
+            resp = self.client.post("/secret-door/login/", {"username": "owner", "password": "pass12345"})
+            self.assertEqual(resp.status_code, 429)
+            self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_demo_reset_keeps_owner_superuser(self):
+        from django.core.management import call_command
+        User.objects.create_superuser("owner", "owner@example.com", "pass12345")
+        with self.settings(DEMO_MODE=True):
+            call_command("seed_demo", "--reset", verbosity=0, stdout=io.StringIO())
+        owner = User.objects.get(username="owner")
+        self.assertTrue(owner.is_superuser)
+        self.assertTrue(owner.check_password("pass12345"))
+        self.assertTrue(User.objects.filter(username="demo_admin").exists())

@@ -115,4 +115,8 @@ A deploy can also be started by hand from the **Actions** tab (Deploy → Run wo
   saved, so all visitors see the same clean marketplace.
 - Reviews, product questions, sign-ups, password and profile changes are off.
 - No email is sent.
-- Django's built-in `/admin/` is switched off; the app's own admin panel stays.
+- Django's built-in admin is off unless `ADMIN_URL` is set in `.env` (e.g.
+  `ADMIN_URL=my-secret-admin-path`). Then it is served at that path, and only
+  your own superuser can use it: the demo accounts (`demo_*`, `visitor_*`) are
+  refused and failed logins are throttled. The app's own admin panel stays at
+  `/admin-panel/`.
